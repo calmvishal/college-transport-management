@@ -19,13 +19,36 @@ export async function POST() {
   if (!studentId) {
     return NextResponse.json(
       { error: "This account is not linked to a student record." },
-      { status: 400 }
+      { status: 400 },
     );
   }
 
   const student = await getStudentById(studentId);
   if (!student || student.status !== "Active") {
-    return NextResponse.json({ error: "Student record not found or inactive." }, { status: 404 });
+    return NextResponse.json(
+      { error: "Student record not found or inactive." },
+      { status: 404 },
+    );
+  }
+
+  const now = new Date();
+
+  const currentTime = new Intl.DateTimeFormat("en-GB", {
+    timeZone: process.env.APP_TIMEZONE || "Asia/Kolkata",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(now);
+
+  const [hour, minute] = currentTime.split(":").map(Number);
+  const currentMinutes = hour * 60 + minute;
+  const bookingCloseMinutes = 21 * 60; // 09:00 PM
+
+  if (currentMinutes >= bookingCloseMinutes) {
+    return NextResponse.json(
+      { error: "BOOKING WINDOW CLOSED. Booking is available before 09:00 PM." },
+      { status: 403 },
+    );
   }
 
   const travelDate = nextBookableDateKey();
@@ -35,8 +58,10 @@ export async function POST() {
   const holiday = await getNonWorkingDay(travelDate);
   if (holiday) {
     return NextResponse.json(
-      { error: `${travelDate} is a non-working day (${holiday.reason}). Booking is not available.` },
-      { status: 409 }
+      {
+        error: `${travelDate} is a non-working day (${holiday.reason}). Booking is not available.`,
+      },
+      { status: 409 },
     );
   }
 
@@ -44,7 +69,7 @@ export async function POST() {
   if (existing) {
     return NextResponse.json(
       { error: `You already have a booking for ${travelDate}.` },
-      { status: 409 }
+      { status: 409 },
     );
   }
 

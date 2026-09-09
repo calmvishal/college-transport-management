@@ -12,6 +12,7 @@ interface StudentStatus {
   date: string;
   isToday: boolean;
   isBookableDay: boolean;
+  bookingWindowOpen: boolean;
   bookableDate: string;
   defaultVehicleId: string;
   defaultVehicleNumber: string;
@@ -64,22 +65,29 @@ export default function StudentPage() {
   const dayLabel = !status
     ? ""
     : status.isToday
-    ? "Today"
-    : status.date === status.bookableDate
-    ? "Tomorrow"
-    : status.date < todayKey()
-    ? "Past"
-    : "";
+      ? "Today"
+      : status.date === status.bookableDate
+        ? "Tomorrow"
+        : status.date < todayKey()
+          ? "Past"
+          : "";
 
   return (
     <div>
       <NavBar />
       <main className="mx-auto max-w-2xl px-4 py-8">
         <h1 className="text-xl font-bold">Hi, {session?.user?.name}</h1>
-        <p className="text-sm text-slate-500">Browse yesterday, today, or tomorrow's transport status.</p>
+        <p className="text-sm text-slate-500">
+          Browse yesterday, today, or tomorrow's transport status.
+        </p>
 
         <div className="mt-4">
-          <DateNav date={date} onChange={setDate} minDate={minViewDate} maxDate={maxViewDate} />
+          <DateNav
+            date={date}
+            onChange={setDate}
+            minDate={minViewDate}
+            maxDate={maxViewDate}
+          />
         </div>
 
         {loading || !status ? (
@@ -87,7 +95,9 @@ export default function StudentPage() {
         ) : (
           <div className="card mt-6 space-y-4">
             <div className="flex items-center justify-between">
-              <span className="text-sm font-medium text-slate-500">{dayLabel}</span>
+              <span className="text-sm font-medium text-slate-500">
+                {dayLabel}
+              </span>
               <span className="font-semibold">{status.date}</span>
             </div>
 
@@ -104,8 +114,12 @@ export default function StudentPage() {
             {status.booked && (
               <>
                 <div className="flex items-center justify-between border-t pt-3">
-                  <span className="text-sm text-slate-500">Operational Vehicle</span>
-                  <span className="font-medium">{status.operationalVehicleNumber}</span>
+                  <span className="text-sm text-slate-500">
+                    Operational Vehicle
+                  </span>
+                  <span className="font-medium">
+                    {status.operationalVehicleNumber}
+                  </span>
                 </div>
 
                 {status.clubbed && (
@@ -117,17 +131,20 @@ export default function StudentPage() {
 
                 {status.vehicleStatus && (
                   <div className="flex items-center justify-between border-t pt-3">
-                    <span className="text-sm text-slate-500">Vehicle Status</span>
+                    <span className="text-sm text-slate-500">
+                      Vehicle Status
+                    </span>
                     <StatusBadge status={status.vehicleStatus} />
                   </div>
                 )}
 
-                {status.attendance !== "Not Booked" && status.attendance !== "Pending" && (
-                  <div className="flex items-center justify-between border-t pt-3">
-                    <span className="text-sm text-slate-500">Attendance</span>
-                    <StatusBadge status={status.attendance} />
-                  </div>
-                )}
+                {status.attendance !== "Not Booked" &&
+                  status.attendance !== "Pending" && (
+                    <div className="flex items-center justify-between border-t pt-3">
+                      <span className="text-sm text-slate-500">Attendance</span>
+                      <StatusBadge status={status.attendance} />
+                    </div>
+                  )}
               </>
             )}
 
@@ -135,13 +152,30 @@ export default function StudentPage() {
               !status.booked &&
               (status.holidayOnBookableDate ? (
                 <div className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
-                  {status.date} is a non-working day ({status.holidayOnBookableDate}). Booking is not
-                  available.
+                  {status.date} is a non-working day (
+                  {status.holidayOnBookableDate}). Booking is not available.
+                </div>
+              ) : !status.bookingWindowOpen ? (
+                <div className="rounded-lg bg-red-50 px-3 py-3 text-center text-sm font-semibold text-red-700">
+                  BOOKING WINDOW CLOSED
+                  <div className="mt-1 font-normal">
+                    Booking was available before 09:00 PM.
+                  </div>
                 </div>
               ) : (
-                <button className="btn-primary w-full" onClick={handleBook} disabled={booking}>
-                  {booking ? "Booking…" : `Book transport for ${status.date}`}
-                </button>
+                <>
+                  <div className="rounded-lg bg-green-50 px-3 py-3 text-center text-sm font-semibold text-green-700">
+                    ✓ Booking Available Before 09:00 PM
+                  </div>
+
+                  <button
+                    className="btn-primary w-full"
+                    onClick={handleBook}
+                    disabled={booking}
+                  >
+                    {booking ? "Booking…" : `Book transport for ${status.date}`}
+                  </button>
+                </>
               ))}
           </div>
         )}
