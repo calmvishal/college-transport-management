@@ -5,7 +5,9 @@ import {
   findDailyOperation,
   getAllStudents,
   getAllVehicles,
+  getBookingsForDate,
   getDailyOperationsForDate,
+  initDailyOperation,
   recordClubbingHistory,
   setOperationalVehicle,
 } from "@/lib/repository";
@@ -37,10 +39,11 @@ export async function POST(req: Request) {
   const { date, studentIds, toVehicleId, reason, allowCapacityOverride } =
     parsed.data;
 
-  const [vehicles, students, existingOps] = await Promise.all([
+  const [vehicles, students, existingOps, bookings] = await Promise.all([
     getAllVehicles(),
     getAllStudents(),
     getDailyOperationsForDate(date),
+    getBookingsForDate(date),
   ]);
 
   const destinationVehicle = vehicles.find((v) => v.vehicleId === toVehicleId);
@@ -83,14 +86,46 @@ export async function POST(req: Request) {
       continue;
     }
 
-    const dailyOp = await findDailyOperation(date, studentId);
+    let dailyOp = await findDailyOperation(date, studentId);
+
     if (!dailyOp) {
-      results.push({
+      const booking = bookings.find((b) => b.studentId === studentId);
+
+      if (!booking) {
+        results.push({
+          studentId,
+          success: false,
+          message:
+            "Student has no booking for this date, so cannot be clubbed.",
+        });
+        continue;
+      }
+
+      // Existing booking did not have a DailyOperations row.
+      // Create the initial operational assignment now.
+      await initDailyOperation({
+        date,
         studentId,
-        success: false,
-        message: "Student has no booking for this date, so cannot be clubbed.",
+        defaultVehicleId: booking.defaultVehicleId,
+        operationalVehicleId: booking.defaultVehicleId,
+        clubbed: false,
+        changedBy: "",
+        changedAt: booking.timestamp || new Date().toISOString(),
+        reason: "",
       });
-      continue;
+
+      // Re-read the newly created DailyOperations row.
+      dailyOp = await findDailyOperation(date, studentId);
+
+      if (!dailyOp) {
+        results.push({
+          studentId,
+          success: false,
+          message:
+            "Booking exists, but the operational record could not be created.",
+        });
+        continue;
+      }
     }
 
     if (

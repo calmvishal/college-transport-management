@@ -29,11 +29,11 @@ interface StudentView {
 
 export default function ClubbingPage() {
   const { showToast } = useToast();
-  const [date, setDate] = useState(nextBookableDateKey());
+  const [date, setDate] = useState("");
   const [vehicles, setVehicles] = useState<VehicleView[]>([]);
   const [students, setStudents] = useState<StudentView[]>([]);
   const [loading, setLoading] = useState(true);
-
+  const [mounted, setMounted] = useState(false);
   const [fromVehicleId, setFromVehicleId] = useState("");
   const [toVehicleId, setToVehicleId] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -54,8 +54,15 @@ export default function ClubbingPage() {
   }, [date]);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    setMounted(true);
+    setDate(nextBookableDateKey());
+  }, []);
+
+  useEffect(() => {
+    if (date) {
+      load();
+    }
+  }, [date, load]);
 
   const candidateStudents = useMemo(() => {
     const fromVehicle = vehicles.find((v) => v.vehicleId === fromVehicleId);
@@ -98,6 +105,9 @@ export default function ClubbingPage() {
       }),
     });
     const data = await res.json();
+    console.log("CLUBBING API STATUS:", res.status);
+    console.log("CLUBBING API RESPONSE:", data);
+
     if (res.ok && data.success) {
       showToast(
         `Moved ${data.movedCount} student(s) to ${destinationVehicle?.vehicleNumber}.`,
@@ -126,28 +136,31 @@ export default function ClubbingPage() {
           <DateNav date={date} onChange={setDate} />
         </div>
 
-        <div className="mt-2 flex justify-center gap-2">
-          <button
-            className={`rounded-full px-3 py-1 text-xs font-medium ${
-              date === todayKey()
-                ? "bg-brand-500 text-white"
-                : "bg-slate-100 text-slate-600"
-            }`}
-            onClick={() => setDate(todayKey())}
-          >
-            Today
-          </button>
-          <button
-            className={`rounded-full px-3 py-1 text-xs font-medium ${
-              date === nextBookableDateKey()
-                ? "bg-brand-500 text-white"
-                : "bg-slate-100 text-slate-600"
-            }`}
-            onClick={() => setDate(nextBookableDateKey())}
-          >
-            Tomorrow (bookable day)
-          </button>
-        </div>
+        {mounted && (
+          <div className="mt-2 flex justify-center gap-2">
+            <button
+              className={`rounded-full px-3 py-1 text-xs font-medium ${
+                date === todayKey()
+                  ? "bg-brand-500 text-white"
+                  : "bg-slate-100 text-slate-600"
+              }`}
+              onClick={() => setDate(todayKey())}
+            >
+              Today
+            </button>
+
+            <button
+              className={`rounded-full px-3 py-1 text-xs font-medium ${
+                date === nextBookableDateKey()
+                  ? "bg-brand-500 text-white"
+                  : "bg-slate-100 text-slate-600"
+              }`}
+              onClick={() => setDate(nextBookableDateKey())}
+            >
+              Tomorrow (bookable day)
+            </button>
+          </div>
+        )}
 
         {loading ? (
           <div className="card mt-6 animate-pulse text-slate-400">Loading…</div>
