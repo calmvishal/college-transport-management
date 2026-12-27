@@ -4,8 +4,9 @@ import { useEffect, useState, useCallback } from "react";
 import NavBar from "@/components/NavBar";
 import DateNav from "@/components/DateNav";
 import StatusBadge from "@/components/StatusBadge";
+import SaveChangesBar from "@/components/SaveChangesBar";
 import { useToast } from "@/components/ToastProvider";
-import { todayKey, isPastDate, nextBookableDateKey } from "@/lib/dateUtils";
+import { todayKey, isPastDate } from "@/lib/dateUtils";
 
 interface VehicleView {
   vehicleId: string;
@@ -39,26 +40,31 @@ interface Summary {
   clubbedStudents: number;
 }
 
+interface StatusDraft {
+  status: "Sent" | "Not Sent";
+  reason: string;
+}
+
 function SummaryCard({ label, value, sub }: { label: string; value: string | number; sub?: string }) {
   return (
     <div className="card">
       <div className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</div>
-      <div className="mt-1 text-2xl font-bold">{value}</div>
+      <div className="mt-1 text-2xl font-bold text-brand-800">{value}</div>
       {sub && <div className="mt-0.5 text-xs text-slate-500">{sub}</div>}
     </div>
   );
 }
 
-export default function IncharageDailyDashboard() {
+export default function InchargeDailyDashboard() {
   const { showToast } = useToast();
   const [date, setDate] = useState(todayKey());
   const [summary, setSummary] = useState<Summary | null>(null);
   const [vehicles, setVehicles] = useState<VehicleView[]>([]);
   const [students, setStudents] = useState<StudentView[]>([]);
+  const [draftStatuses, setDraftStatuses] = useState<Record<string, StatusDraft>>({});
   const [loading, setLoading] = useState(true);
   const [showStudents, setShowStudents] = useState(false);
-  const [statusUpdating, setStatusUpdating] = useState<string | null>(null);
-  const [holiday, setHoliday] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -68,7 +74,7 @@ export default function IncharageDailyDashboard() {
       setSummary(data.summary);
       setVehicles(data.vehicles);
       setStudents(data.students);
-      setHoliday(data.holiday || null);
+      setDraftStatuses({});
     }
     setLoading(false);
   }, [date]);
@@ -81,72 +87,72 @@ export default function IncharageDailyDashboard() {
     ? summary.studentsAbsentStudent + summary.studentsAbsentVehicleNotSent
     : 0;
 
-  async function markVehicleStatus(vehicleId: string, status: "Sent" | "Not Sent") {
-    let reason = "";
-    if (status === "Not Sent") {
-      reason = window.prompt("Reason for Not Sent (required):") || "";
-      if (!reason) {
-        showToast("A reason is required to mark a vehicle Not Sent.", "error");
+  function setStatusDraft(v: VehicleView, status: "Sent" | "Not Sent") {
+    setDraftStatuses((prev) => {
+      const existing = prev[v.vehicleId];
+      if (status === v.status && !existing?.reason) {
+        const next = { ...prev };
+        delete next[v.vehicleId];
+        return next;
+      }
+      return {
+        ...prev,
+        [v.vehicleId]: {
+          status,
+          reason: status === "Not Sent" ? existing?.reason || "" : "",
+        },
+      };
+    });
+  }
+
+  async function saveStatusChanges() {
+    for (const [vehicleId, dr] of Object.entries(draftStatuses)) {
+      if (dr.status === "Not Sent" && !dr.reason.trim()) {
+        const vName = vehicles.find((v) => v.vehicleId === vehicleId)?.vehicleNumber || vehicleId;
+        showToast(`Please enter a reason for marking ${vName} Not Sent.`, "error");
         return;
       }
     }
-    setStatusUpdating(vehicleId);
-    const res = await fetch("/api/vehicle-status", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ date, vehicleId, status, reason }),
-    });
-    const data = await res.json();
-    if (res.ok) {
-      showToast(`Vehicle marked ${status}.`, "success");
-      load();
-    } else {
-      showToast(data.error || "Failed to update vehicle status.", "error");
+
+    setSaving(true);
+    let errMsg: string | null = null;
+    for (const [vehicleId, dr] of Object.entries(draftStatuses)) {
+      const res = await fetch("/api/vehicle-status", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          date,
+          vehicleId,
+          status: dr.status,
+          reason: dr.reason.trim(),
+        }),
+      });
+      if (!res.ok) {
+        errMsg = (await res.json().catch(() => ({}))).error || "Failed to save vehicle status.";
+      }
     }
-    setStatusUpdating(null);
+    if (errMsg) showToast(errMsg, "error");
+    else showToast("Vehicle status changes saved.", "success");
+    await load();
+    setSaving(false);
   }
 
   return (
     <div>
       <NavBar />
-      <main className="mx-auto max-w-6xl px-4 py-8">
-        <h1 className="text-xl font-bold">Daily Dashboard</h1>
-        <p className="text-sm text-slate-500">Complete transport status for a selected date.</p>
+      <main className="mx-auto max-w-6xl px-4 py-6">
+        <h1 className="section-title">Daily Dashboard</h1>
+        <p className="text-xs text-slate-500">
+          Select Sent / Not Sent statuses below and click <strong>Save Changes</strong> to apply.
+        </p>
 
         <div className="mt-4">
           <DateNav date={date} onChange={setDate} />
         </div>
 
-        <div className="mt-2 flex justify-center gap-2">
-          <button
-            className={`rounded-full px-3 py-1 text-xs font-medium ${
-              date === todayKey() ? "bg-brand-500 text-white" : "bg-slate-100 text-slate-600"
-            }`}
-            onClick={() => setDate(todayKey())}
-          >
-            Today
-          </button>
-          <button
-            className={`rounded-full px-3 py-1 text-xs font-medium ${
-              date === nextBookableDateKey() ? "bg-brand-500 text-white" : "bg-slate-100 text-slate-600"
-            }`}
-            onClick={() => setDate(nextBookableDateKey())}
-          >
-            Tomorrow (bookable day)
-          </button>
-        </div>
-
         {isPastDate(date) && (
-          <div className="mt-4 rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-600">
-            You're viewing a past date. This view is read-only; use attendance corrections or
-            authorized admin actions if changes are genuinely needed.
-          </div>
-        )}
-
-        {holiday && (
-          <div className="mt-4 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
-            {date} is marked a non-working day ({holiday}). All vehicles are automatically shown as
-            Not Sent, and students could not book for this date.
+          <div className="mt-4 rounded-lg bg-stone-100 px-3 py-2 text-sm text-slate-600">
+            You&apos;re viewing a past date. This view is read-only.
           </div>
         )}
 
@@ -165,7 +171,7 @@ export default function IncharageDailyDashboard() {
 
             <div className="card mt-6">
               <div className="mb-2 flex items-center justify-between">
-                <h2 className="font-semibold">
+                <h2 className="font-semibold text-brand-800">
                   Vehicles Present: {summary.vehiclesSent} / {summary.totalVehicles}
                 </h2>
               </div>
@@ -184,45 +190,87 @@ export default function IncharageDailyDashboard() {
                     </tr>
                   </thead>
                   <tbody>
-                    {vehicles.map((v) => (
-                      <tr key={v.vehicleId}>
-                        <td className="font-medium">{v.vehicleNumber}</td>
-                        <td>{v.capacity}</td>
-                        <td>{v.booked}</td>
-                        <td>{v.operationalStudents}</td>
-                        <td>{v.present}</td>
-                        <td>{v.absent}</td>
-                        <td>
-                          <StatusBadge status={v.status} />
-                        </td>
-                        <td>
-                          <div className="flex gap-1">
-                            <button
-                              className="btn-secondary px-2 py-1 text-xs"
-                              disabled={statusUpdating === v.vehicleId || isPastDate(date) || !!holiday}
-                              onClick={() => markVehicleStatus(v.vehicleId, "Sent")}
-                            >
-                              Sent
-                            </button>
-                            <button
-                              className="btn-secondary px-2 py-1 text-xs"
-                              disabled={statusUpdating === v.vehicleId || isPastDate(date) || !!holiday}
-                              onClick={() => markVehicleStatus(v.vehicleId, "Not Sent")}
-                            >
-                              Not Sent
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
+                    {vehicles.map((v) => {
+                      const dr = draftStatuses[v.vehicleId];
+                      const displayStatus = dr?.status ?? v.status;
+                      return (
+                        <tr key={v.vehicleId} className={dr ? "bg-amber-50/60" : ""}>
+                          <td className="font-medium">{v.vehicleNumber}</td>
+                          <td>{v.capacity}</td>
+                          <td>{v.booked}</td>
+                          <td>{v.operationalStudents}</td>
+                          <td>{v.present}</td>
+                          <td>{v.absent}</td>
+                          <td>
+                            <StatusBadge status={displayStatus} />
+                            {dr && (
+                              <span className="ml-1 text-[10px] font-semibold text-amber-800">
+                                (unsaved)
+                              </span>
+                            )}
+                          </td>
+                          <td>
+                            <div className="flex flex-col gap-1.5">
+                              <div className="flex gap-1">
+                                <button
+                                  type="button"
+                                  className={`rounded border px-2 py-1 text-xs font-medium ${
+                                    displayStatus === "Sent"
+                                      ? "border-emerald-600 bg-emerald-600 text-white"
+                                      : "border-stone-300 bg-white text-slate-700 hover:bg-emerald-50"
+                                  }`}
+                                  disabled={isPastDate(date)}
+                                  onClick={() => setStatusDraft(v, "Sent")}
+                                >
+                                  Sent
+                                </button>
+                                <button
+                                  type="button"
+                                  className={`rounded border px-2 py-1 text-xs font-medium ${
+                                    displayStatus === "Not Sent"
+                                      ? "border-red-600 bg-red-600 text-white"
+                                      : "border-stone-300 bg-white text-slate-700 hover:bg-red-50"
+                                  }`}
+                                  disabled={isPastDate(date)}
+                                  onClick={() => setStatusDraft(v, "Not Sent")}
+                                >
+                                  Not Sent
+                                </button>
+                              </div>
+                              {dr?.status === "Not Sent" && (
+                                <input
+                                  type="text"
+                                  placeholder="Reason (required)"
+                                  className="w-40 rounded border border-red-300 bg-white px-2 py-1 text-xs"
+                                  value={dr.reason}
+                                  onChange={(e) =>
+                                    setDraftStatuses((prev) => ({
+                                      ...prev,
+                                      [v.vehicleId]: { status: "Not Sent", reason: e.target.value },
+                                    }))
+                                  }
+                                />
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
             </div>
 
+            <SaveChangesBar
+              dirtyCount={Object.keys(draftStatuses).length}
+              saving={saving}
+              onSave={saveStatusChanges}
+              onDiscard={() => setDraftStatuses({})}
+            />
+
             <div className="card mt-6">
               <button
-                className="flex w-full items-center justify-between text-left font-semibold"
+                className="flex w-full items-center justify-between text-left font-semibold text-brand-800"
                 onClick={() => setShowStudents((s) => !s)}
               >
                 Student-wise Daily View

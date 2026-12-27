@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireRole } from "@/lib/apiAuth";
-import { setVehicleDailyStatus } from "@/lib/repository";
+import { getAllVehicles, setVehicleDailyStatus } from "@/lib/repository";
+import { addSaitmAudit } from "@/lib/saitmStore";
 
 const statusSchema = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -10,11 +11,6 @@ const statusSchema = z.object({
   reason: z.string().optional().default(""),
 });
 
-/** POST /api/vehicle-status — Route Incharge marks a vehicle Sent / Not
- * Sent for a specific date. Marking "Not Sent" does NOT write attendance
- * rows directly — the daily dashboard and driver screens derive "Absent -
- * Vehicle Not Sent" for affected students automatically via
- * deriveAttendanceStatus, so there's exactly one place that logic lives. */
 export async function POST(req: Request) {
   const session = await requireRole(["incharge"]);
   if (session instanceof NextResponse) return session;
@@ -25,6 +21,13 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Invalid request.", details: parsed.error.flatten() }, { status: 400 });
   }
   const { date, vehicleId, status, reason } = parsed.data;
+
+  // Enforce route-level authorization
+  const vehicles = await getAllVehicles();
+  const target = vehicles.find((v) => v.vehicleId === vehicleId);
+  if (!target || target.route !== session.user.route) {
+    return NextResponse.json({ error: "Vehicle not found on your route." }, { status: 404 });
+  }
 
   if (status === "Not Sent" && !reason) {
     return NextResponse.json(
@@ -41,6 +44,14 @@ export async function POST(req: Request) {
     updatedBy: session.user.name || session.user.id,
     updatedAt: new Date().toISOString(),
   });
+  addSaitmAudit(
+    session.user.name || session.user.id,
+    "UPDATE",
+    "VehicleStatus",
+    `${date}:${vehicleId}`,
+    "",
+    `${status}${reason ? ` — ${reason}` : ""}`
+  );
 
   return NextResponse.json({ success: true });
 }

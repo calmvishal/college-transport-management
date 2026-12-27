@@ -1,10 +1,12 @@
 import "server-only";
 import type {
+  AttendanceNoteRecord,
   AttendanceRecord,
   AttendanceStatus,
   BookingRecord,
   DailyDashboardSummary,
   DailyOperationRecord,
+  RouteStopRecord,
   StudentDailyView,
   StudentRecord,
   VehicleDailyStatusRecord,
@@ -33,7 +35,7 @@ import type {
 export function resolveOperationalVehicle(
   studentId: string,
   booking: BookingRecord | null,
-  dailyOp: DailyOperationRecord | null,
+  dailyOp: DailyOperationRecord | null
 ): string | null {
   if (dailyOp) return dailyOp.operationalVehicleId;
   if (booking) return booking.defaultVehicleId;
@@ -70,26 +72,13 @@ export function deriveAttendanceStatus(params: {
 
 /** Builds the vehicle-sent lookup map for a date: vehicleId -> sent boolean. */
 export function buildVehicleSentMap(
-  statuses: VehicleDailyStatusRecord[],
+  statuses: VehicleDailyStatusRecord[]
 ): Map<string, boolean> {
   const map = new Map<string, boolean>();
   for (const s of statuses) {
     map.set(s.vehicleId, s.status === "Sent");
   }
   return map;
-}
-
-function resolveVehicleId(
-  vehicleRef: string | null | undefined,
-  vehicles: VehicleRecord[],
-): string | null {
-  if (!vehicleRef) return null;
-
-  const vehicle = vehicles.find(
-    (v) => v.vehicleId === vehicleRef || v.vehicleNumber === vehicleRef,
-  );
-
-  return vehicle?.vehicleId ?? null;
 }
 
 /** Builds a per-student view for a specific date, combining bookings,
@@ -105,10 +94,8 @@ export function buildStudentDailyViews(params: {
   dailyOps: DailyOperationRecord[];
   vehicleSentMap: Map<string, boolean>;
   attendance: AttendanceRecord[];
-  vehicles: VehicleRecord[];
 }): StudentDailyView[] {
-  const { students, bookings, dailyOps, vehicleSentMap, attendance, vehicles } =
-    params;
+  const { students, bookings, dailyOps, vehicleSentMap, attendance } = params;
 
   const bookingByStudent = new Map(bookings.map((b) => [b.studentId, b]));
   const opByStudent = new Map(dailyOps.map((o) => [o.studentId, o]));
@@ -121,26 +108,12 @@ export function buildStudentDailyViews(params: {
     if (!booking) continue; // only students who booked appear in the daily view
 
     const dailyOp = opByStudent.get(student.studentId) || null;
+    const operationalVehicleId = resolveOperationalVehicle(student.studentId, booking, dailyOp);
+    const vehicleSent = operationalVehicleId ? vehicleSentMap.get(operationalVehicleId) ?? null : null;
 
-    const operationalVehicleRef = resolveOperationalVehicle(
-      student.studentId,
-      booking,
-      dailyOp,
-    );
-
-    const operationalVehicleId = resolveVehicleId(
-      operationalVehicleRef,
-      vehicles,
-    );
-    const vehicleSent = operationalVehicleId
-      ? (vehicleSentMap.get(operationalVehicleId) ?? null)
-      : null;
-
-    const existingAttendance =
-      attendanceByStudent.get(student.studentId) || null;
+    const existingAttendance = attendanceByStudent.get(student.studentId) || null;
     const driverMarkedPresent =
-      existingAttendance &&
-      existingAttendance.status !== "Absent - Vehicle Not Sent"
+      existingAttendance && existingAttendance.status !== "Absent - Vehicle Not Sent"
         ? existingAttendance.status === "Present"
         : null;
 
@@ -153,9 +126,7 @@ export function buildStudentDailyViews(params: {
     views.push({
       studentId: student.studentId,
       studentName: student.name,
-      defaultVehicleId:
-        resolveVehicleId(student.defaultVehicleId, vehicles) ??
-        student.defaultVehicleId,
+      defaultVehicleId: student.defaultVehicleId,
       operationalVehicleId,
       booked: true,
       attendance: attendanceStatus,
@@ -175,24 +146,13 @@ export function buildVehicleDailyViews(params: {
   const { vehicles, studentViews, vehicleSentMap } = params;
 
   return vehicles.map((vehicle) => {
-    const bookedCount = studentViews.filter(
-      (s) =>
-        s.defaultVehicleId === vehicle.vehicleId ||
-        s.defaultVehicleId === vehicle.vehicleNumber,
-    ).length;
-
+    const bookedCount = studentViews.filter((s) => s.defaultVehicleId === vehicle.vehicleId).length;
     const operationalStudents = studentViews.filter(
-      (s) =>
-        s.operationalVehicleId === vehicle.vehicleId ||
-        s.operationalVehicleId === vehicle.vehicleNumber,
+      (s) => s.operationalVehicleId === vehicle.vehicleId
     );
-    const present = operationalStudents.filter(
-      (s) => s.attendance === "Present",
-    ).length;
+    const present = operationalStudents.filter((s) => s.attendance === "Present").length;
     const absent = operationalStudents.filter(
-      (s) =>
-        s.attendance === "Absent - Student" ||
-        s.attendance === "Absent - Vehicle Not Sent",
+      (s) => s.attendance === "Absent - Student" || s.attendance === "Absent - Vehicle Not Sent"
     ).length;
 
     const sent = vehicleSentMap.get(vehicle.vehicleId);
@@ -221,27 +181,17 @@ export function buildDailyDashboardSummary(params: {
 }): DailyDashboardSummary {
   const { date, vehicles, vehicleSentMap, studentViews } = params;
 
-  const vehiclesSent = vehicles.filter(
-    (v) => vehicleSentMap.get(v.vehicleId) === true,
-  ).length;
-  const vehiclesNotSent = vehicles.filter(
-    (v) => vehicleSentMap.get(v.vehicleId) === false,
-  ).length;
+  const vehiclesSent = vehicles.filter((v) => vehicleSentMap.get(v.vehicleId) === true).length;
+  const vehiclesNotSent = vehicles.filter((v) => vehicleSentMap.get(v.vehicleId) === false).length;
 
   const studentsBooked = studentViews.length;
-  const studentsPresent = studentViews.filter(
-    (s) => s.attendance === "Present",
-  ).length;
-  const studentsAbsentStudent = studentViews.filter(
-    (s) => s.attendance === "Absent - Student",
-  ).length;
+  const studentsPresent = studentViews.filter((s) => s.attendance === "Present").length;
+  const studentsAbsentStudent = studentViews.filter((s) => s.attendance === "Absent - Student").length;
   const studentsAbsentVehicleNotSent = studentViews.filter(
-    (s) => s.attendance === "Absent - Vehicle Not Sent",
+    (s) => s.attendance === "Absent - Vehicle Not Sent"
   ).length;
   const clubbedStudents = studentViews.filter(
-    (s) =>
-      s.operationalVehicleId !== null &&
-      s.operationalVehicleId !== s.defaultVehicleId,
+    (s) => s.operationalVehicleId !== null && s.operationalVehicleId !== s.defaultVehicleId
   ).length;
 
   return {
@@ -265,26 +215,19 @@ export function validateClubbingMove(params: {
   currentOperationalCountOnDestination: number;
   allowCapacityOverride: boolean;
 }): string[] {
-  const {
-    studentIds,
-    destinationVehicle,
-    currentOperationalCountOnDestination,
-    allowCapacityOverride,
-  } = params;
+  const { studentIds, destinationVehicle, currentOperationalCountOnDestination, allowCapacityOverride } =
+    params;
   const errors: string[] = [];
 
   if (destinationVehicle.status !== "Active") {
-    errors.push(
-      `${destinationVehicle.vehicleNumber} is inactive and cannot receive students.`,
-    );
+    errors.push(`${destinationVehicle.vehicleNumber} is inactive and cannot receive students.`);
   }
 
-  const projectedCount =
-    currentOperationalCountOnDestination + studentIds.length;
+  const projectedCount = currentOperationalCountOnDestination + studentIds.length;
   if (projectedCount > destinationVehicle.capacity && !allowCapacityOverride) {
     errors.push(
       `Moving ${studentIds.length} student(s) would put ${destinationVehicle.vehicleNumber} at ` +
-        `${projectedCount}/${destinationVehicle.capacity}, over capacity. Enable capacity override to proceed anyway.`,
+        `${projectedCount}/${destinationVehicle.capacity}, over capacity. Enable capacity override to proceed anyway.`
     );
   }
 
@@ -293,4 +236,43 @@ export function validateClubbingMove(params: {
   }
 
   return errors;
+}
+
+/**
+ * Enriches StudentDailyView records with pickup stop info, permanent hosteler
+ * status, and single-day notes, then sorts strictly by:
+ *   1. Stop sequence number ascending (unassigned stops placed last)
+ *   2. Student name alphabetically within each stop
+ *
+ * Used uniformly by Incharge, Coordinator, Driver, and WhatsApp sharing.
+ */
+export function enrichAndSortByStopSequence(params: {
+  views: StudentDailyView[];
+  stops: RouteStopRecord[];
+  studentMeta: Record<string, { pickupStopId?: string; isRegularHosteler?: boolean }>;
+  notes: AttendanceNoteRecord[];
+}): StudentDailyView[] {
+  const { views, stops, studentMeta, notes } = params;
+  const stopById = new Map(stops.map((s) => [s.stopId, s]));
+  const noteByStudent = new Map(notes.map((n) => [n.studentId, n]));
+
+  const enriched = views.map((v) => {
+    const meta = studentMeta[v.studentId] || {};
+    const stop = meta.pickupStopId ? stopById.get(meta.pickupStopId) : undefined;
+    return {
+      ...v,
+      pickupStopId: stop?.stopId || meta.pickupStopId,
+      pickupStopName: stop?.stopName || "Unassigned Stop",
+      stopSequence: stop ? stop.sequenceNumber : 9999,
+      expectedPickupTime: stop?.expectedPickupTime || "",
+      isRegularHosteler: Boolean(meta.isRegularHosteler),
+      note: noteByStudent.get(v.studentId) || null,
+    };
+  });
+
+  return enriched.sort((a, b) => {
+    const seqDiff = (a.stopSequence ?? 9999) - (b.stopSequence ?? 9999);
+    if (seqDiff !== 0) return seqDiff;
+    return a.studentName.localeCompare(b.studentName, "en", { sensitivity: "base" });
+  });
 }

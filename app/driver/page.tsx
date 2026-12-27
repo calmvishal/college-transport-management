@@ -1,130 +1,77 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState } from "react";
 import NavBar from "@/components/NavBar";
-import StatusBadge from "@/components/StatusBadge";
-import DateNav from "@/components/DateNav";
-import { useToast } from "@/components/ToastProvider";
+import AttendanceWorkspace from "@/components/AttendanceWorkspace";
 import { todayKey } from "@/lib/dateUtils";
 
-interface RosterEntry {
-  studentId: string;
-  studentName: string;
-  defaultVehicleId: string;
-  operationalVehicleId: string | null;
-  attendance: string;
+interface StopInfo {
+  stopId: string;
+  stopName: string;
+  sequenceNumber: number;
+  expectedPickupTime: string;
 }
 
 export default function DriverPage() {
-  const { showToast } = useToast();
-  const [date, setDate] = useState(todayKey());
-  const [vehicleSent, setVehicleSent] = useState<boolean | null>(null);
-  const [roster, setRoster] = useState<RosterEntry[]>([]);
-  const [marks, setMarks] = useState<Record<string, boolean>>({});
-  const [loading, setLoading] = useState(true);
-  const [submitting, setSubmitting] = useState(false);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    const res = await fetch(`/api/attendance?date=${date}`);
-    if (res.ok) {
-      const data = await res.json();
-      setVehicleSent(data.vehicleSent);
-      setRoster(data.roster);
-      const initialMarks: Record<string, boolean> = {};
-      data.roster.forEach((r: RosterEntry) => {
-        initialMarks[r.studentId] = r.attendance === "Present";
-      });
-      setMarks(initialMarks);
-    }
-    setLoading(false);
-  }, [date]);
+  const [stops, setStops] = useState<StopInfo[]>([]);
+  const [routeName, setRouteName] = useState("");
+  const [permission, setPermission] = useState<{ allowed: boolean; reason: string } | null>(null);
 
   useEffect(() => {
-    load();
-  }, [load]);
-
-  async function submit() {
-    setSubmitting(true);
-    const payload = {
-      date,
-      marks: roster.map((r) => ({ studentId: r.studentId, present: !!marks[r.studentId] })),
-    };
-    const res = await fetch("/api/attendance", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    const data = await res.json();
-    if (res.ok) {
-      showToast("Attendance submitted.", "success");
-      load();
-    } else {
-      showToast(data.error || "Submission failed.", "error");
-    }
-    setSubmitting(false);
-  }
+    fetch(`/api/attendance?date=${todayKey()}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!d) return;
+        setStops(d.stops || []);
+        setRouteName(d.routeName || "");
+        setPermission(d.permission || null);
+      })
+      .catch(() => {});
+  }, []);
 
   return (
     <div>
       <NavBar />
-      <main className="mx-auto max-w-3xl px-4 py-8">
-        <h1 className="text-xl font-bold">Attendance</h1>
-        <div className="mt-4">
-          <DateNav date={date} onChange={setDate} />
+      <main className="mx-auto max-w-4xl space-y-5 px-4 py-6">
+        {/* Route Stop Sequence & Timings */}
+        <div className="card border-l-4 border-l-brand-500">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-[11px] font-bold uppercase tracking-wider text-brand-700">
+                Assigned Route Stop Sequence
+              </div>
+              <h2 className="text-base font-bold text-slate-900">{routeName || "Your Route"}</h2>
+            </div>
+            {permission && (
+              <span
+                className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                  permission.allowed
+                    ? "bg-emerald-50 text-emerald-700"
+                    : "bg-amber-50 text-amber-800"
+                }`}
+              >
+                {permission.allowed ? "Marking Authorized" : "View Only"}
+              </span>
+            )}
+          </div>
+          {stops.length > 0 && (
+            <div className="mt-3 flex flex-wrap gap-2">
+              {stops.map((s) => (
+                <div
+                  key={s.stopId}
+                  className="rounded-lg border border-brand-100 bg-brand-50 px-2.5 py-1.5 text-xs"
+                >
+                  <span className="font-bold text-brand-700">{s.sequenceNumber}.</span>{" "}
+                  <span className="font-medium text-slate-800">{s.stopName}</span>{" "}
+                  <span className="text-slate-500">({s.expectedPickupTime})</span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
-        {loading ? (
-          <div className="card mt-6 animate-pulse text-slate-400">Loading…</div>
-        ) : vehicleSent === false ? (
-          <div className="card mt-6 bg-amber-50 text-amber-800">
-            This vehicle is marked <strong>Not Sent</strong> for {date}. All scheduled students are
-            automatically recorded as <em>Absent — Vehicle Not Sent</em>. No action needed.
-          </div>
-        ) : roster.length === 0 ? (
-          <div className="card mt-6 text-slate-500">No students scheduled on your vehicle for this date.</div>
-        ) : (
-          <div className="mt-6 space-y-4">
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Student</th>
-                    <th>Default</th>
-                    <th>Operational</th>
-                    <th>Present?</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {roster.map((r) => (
-                    <tr key={r.studentId}>
-                      <td>{r.studentName}</td>
-                      <td>{r.defaultVehicleId}</td>
-                      <td>{r.operationalVehicleId}</td>
-                      <td>
-                        <label className="flex items-center gap-2">
-                          <input
-                            type="checkbox"
-                            className="h-5 w-5"
-                            checked={!!marks[r.studentId]}
-                            onChange={(e) =>
-                              setMarks((m) => ({ ...m, [r.studentId]: e.target.checked }))
-                            }
-                          />
-                          <StatusBadge status={marks[r.studentId] ? "Present" : "Absent - Student"} />
-                        </label>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            <button className="btn-primary w-full sm:w-auto" onClick={submit} disabled={submitting}>
-              {submitting ? "Submitting…" : "Submit Attendance"}
-            </button>
-          </div>
-        )}
+        {/* Shared Stop-Ordered Attendance Workspace */}
+        <AttendanceWorkspace title="Driver Attendance" />
       </main>
     </div>
   );

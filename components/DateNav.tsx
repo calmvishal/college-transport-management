@@ -17,33 +17,39 @@ export default function DateNav({
   const atMax = !!maxDate && date >= maxDate;
 
   return (
-    <div className="card flex flex-col items-center justify-between gap-3 sm:flex-row">
+    <div className="inline-flex w-full items-center justify-between gap-2 rounded-xl border border-stone-200 bg-white p-1.5 shadow-sm sm:w-auto">
       <button
-        className="btn-secondary w-full sm:w-auto"
+        type="button"
+        className="inline-flex h-10 shrink-0 items-center justify-center rounded-lg border border-stone-200 bg-stone-50 px-3 text-xs font-semibold text-slate-700 transition hover:border-brand-200 hover:bg-brand-50 hover:text-brand-700 disabled:opacity-40"
         onClick={() => onChange(addDays(date, -1))}
         disabled={atMin}
+        aria-label="Previous day"
       >
-        ← Previous Day
+        ← Prev
       </button>
 
-      <div className="flex flex-col items-center gap-1">
-        <span className="text-lg font-semibold">{formatDisplayDate(date)}</span>
+      <div className="flex min-w-0 flex-col items-center px-2 sm:flex-row sm:gap-2.5">
+        <span className="whitespace-nowrap text-sm font-bold text-brand-800">
+          {formatDisplayDate(date)}
+        </span>
         <input
           type="date"
           value={date}
           min={minDate}
           max={maxDate}
-          onChange={(e) => onChange(e.target.value)}
-          className="rounded-md border border-slate-300 px-2 py-1 text-sm"
+          onChange={(e) => e.target.value && onChange(e.target.value)}
+          className="h-8 rounded-md border border-stone-300 bg-white px-2 text-xs font-medium text-slate-700 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100"
         />
       </div>
 
       <button
-        className="btn-secondary w-full sm:w-auto"
+        type="button"
+        className="inline-flex h-10 shrink-0 items-center justify-center rounded-lg border border-stone-200 bg-stone-50 px-3 text-xs font-semibold text-slate-700 transition hover:border-brand-200 hover:bg-brand-50 hover:text-brand-700 disabled:opacity-40"
         onClick={() => onChange(addDays(date, 1))}
         disabled={atMax}
+        aria-label="Next day"
       >
-        Next Day →
+        Next →
       </button>
     </div>
   );

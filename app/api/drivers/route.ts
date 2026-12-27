@@ -3,6 +3,7 @@ import { v4 as uuid } from "uuid";
 import { z } from "zod";
 import { requireRole } from "@/lib/apiAuth";
 import { createDriver, getAllDrivers, recordAudit, updateDriver } from "@/lib/repository";
+import { addSaitmAudit } from "@/lib/saitmStore";
 
 export async function GET() {
   const session = await requireRole(["incharge"]);
@@ -19,8 +20,6 @@ const createSchema = z.object({
   vehicleId: z.string().optional().default(""),
 });
 
-/** POST /api/drivers — route is always the incharge's own route (see the
- * note in app/api/students/route.ts for why this is forced server-side). */
 export async function POST(req: Request) {
   const session = await requireRole(["incharge"]);
   if (session instanceof NextResponse) return session;
@@ -41,6 +40,7 @@ export async function POST(req: Request) {
     "",
     JSON.stringify({ ...parsed.data, route: session.user.route })
   );
+  addSaitmAudit(session.user.name || session.user.id, "CREATE", "Driver", driverId, "", parsed.data.name);
 
   return NextResponse.json({ success: true, driverId });
 }
@@ -65,12 +65,20 @@ export async function PATCH(req: Request) {
   }
   const { driverId, ...patch } = parsed.data;
 
+  // Enforce route-level authorization
+  const drivers = await getAllDrivers();
+  const target = drivers.find((d) => d.driverId === driverId);
+  if (!target || target.route !== session.user.route) {
+    return NextResponse.json({ error: "Driver not found on your route." }, { status: 404 });
+  }
+
   const updated = await updateDriver(driverId, patch);
   if (!updated) {
     return NextResponse.json({ error: "Driver not found." }, { status: 404 });
   }
 
   await recordAudit(session.user.name || session.user.id, "UPDATE", "Driver", driverId, "", JSON.stringify(patch));
+  addSaitmAudit(session.user.name || session.user.id, "UPDATE", "Driver", driverId, "", JSON.stringify(patch));
 
   return NextResponse.json({ success: true });
 }

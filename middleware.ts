@@ -2,15 +2,15 @@ import { withAuth } from "next-auth/middleware";
 import { NextResponse } from "next/server";
 
 /**
- * This is defense-in-depth for page routes (API routes independently
- * enforce roles via requireRole in lib/apiAuth.ts, which is the real
- * security boundary since middleware can be bypassed by calling the API
- * directly — but that call still hits requireRole and gets rejected).
+ * Defense-in-depth middleware for page routes.
+ * Real authorization is always enforced independently in API routes via
+ * lib/apiAuth.ts and lib/permissions.ts.
  */
 export default withAuth(
   function middleware(req) {
     const { pathname } = req.nextUrl;
     const role = req.nextauth.token?.role as string | undefined;
+    const coordRoutes = (req.nextauth.token?.coordinatorRoutes as string[] | undefined) || [];
 
     if (pathname.startsWith("/student") && role !== "student") {
       return NextResponse.redirect(new URL("/login", req.url));
@@ -19,6 +19,9 @@ export default withAuth(
       return NextResponse.redirect(new URL("/login", req.url));
     }
     if (pathname.startsWith("/incharge") && role !== "incharge") {
+      return NextResponse.redirect(new URL("/login", req.url));
+    }
+    if (pathname.startsWith("/coordinator") && !(role === "incharge" || coordRoutes.length > 0)) {
       return NextResponse.redirect(new URL("/login", req.url));
     }
     return NextResponse.next();
@@ -31,5 +34,5 @@ export default withAuth(
 );
 
 export const config = {
-  matcher: ["/student/:path*", "/driver/:path*", "/incharge/:path*"],
+  matcher: ["/student/:path*", "/driver/:path*", "/incharge/:path*", "/coordinator/:path*", "/profile/:path*"],
 };

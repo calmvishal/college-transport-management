@@ -10,6 +10,8 @@ declare module "next-auth" {
       route: string;
       vehicleId: string;
       studentId: string;
+      coordinatorRoutes: string[];
+      forcePasswordChange: boolean;
     };
   }
 
@@ -19,6 +21,8 @@ declare module "next-auth" {
     route: string;
     vehicleId: string;
     studentId: string;
+    coordinatorRoutes: string[];
+    forcePasswordChange: boolean;
   }
 }
 
@@ -29,5 +33,7 @@ declare module "next-auth/jwt" {
     vehicleId: string;
     studentId: string;
     userId: string;
+    coordinatorRoutes: string[];
+    forcePasswordChange: boolean;
   }
 }

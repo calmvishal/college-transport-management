@@ -4,5 +4,7 @@ out
 dist-scripts
 .env
 .env.local
+.local-mock-db.json
+.saitm-local-state.json
 .vercel
 *.log

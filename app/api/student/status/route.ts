@@ -1,35 +1,28 @@
 import { NextResponse } from "next/server";
 import { requireRole } from "@/lib/apiAuth";
+import { evaluateDateAvailability } from "@/lib/calendarService";
 import {
   findDailyOperation,
   findExistingBooking,
   getAllVehicles,
   getAttendanceForDate,
-  getNonWorkingDay,
   getStudentById,
   getVehicleStatusForDate,
 } from "@/lib/repository";
-import { nextBookableDateKey, todayKey } from "@/lib/dateUtils";
 import {
-  deriveAttendanceStatus,
-  resolveOperationalVehicle,
-} from "@/lib/transportLogic";
+  getCoordinatorRoutesForStudent,
+  getStudentMeta,
+  listExamPeriods,
+  listRoutes,
+  listStops,
+} from "@/lib/saitmStore";
+import { nextBookableDateKey, todayKey } from "@/lib/dateUtils";
+import { deriveAttendanceStatus, resolveOperationalVehicle } from "@/lib/transportLogic";
 
-/**
- * GET /api/student/status?date=yyyy-MM-dd — the data behind the student's
- * "My Transport" card, for ANY date the student navigates to (yesterday,
- * today, or the next bookable day), not just "tomorrow".
- *
- * This matters because a student books at night for what is "tomorrow" at
- * that moment; by the next morning that date IS today. Without a real
- * per-date view, the dashboard kept re-computing "tomorrow" relative to
- * the current moment and the student could never see today's actual
- * operational vehicle once it arrived — this endpoint fixes that by
- * resolving the same Booking -> Clubbing -> Operational Vehicle -> Sent/
- * Not-Sent -> Attendance pipeline for whatever date is requested.
- *
- * Defaults to today if no date is given.
- */
+/** GET /api/student/status?date=yyyy-MM-dd — powers the upgraded Student
+ * dashboard with My Bus Details (route, stop, sequence, pickup time),
+ * booking availability from the centralized calendar service, active exam
+ * periods, and coordinator route indicators. */
 export async function GET(req: Request) {
   const session = await requireRole(["student"]);
   if (session instanceof NextResponse) return session;
@@ -37,74 +30,43 @@ export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const date = searchParams.get("date") || todayKey();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-    return NextResponse.json(
-      { error: "date must be yyyy-MM-dd." },
-      { status: 400 },
-    );
+    return NextResponse.json({ error: "date must be yyyy-MM-dd." }, { status: 400 });
   }
 
   const studentId = session.user.studentId;
   const student = await getStudentById(studentId);
   if (!student) {
-    return NextResponse.json(
-      { error: "Student record not found." },
-      { status: 404 },
-    );
+    return NextResponse.json({ error: "Student record not found." }, { status: 404 });
   }
 
   const bookableDate = nextBookableDateKey();
   const isBookableDay = date === bookableDate;
-  const now = new Date();
 
-  const currentTime = new Intl.DateTimeFormat("en-GB", {
-    timeZone: process.env.APP_TIMEZONE || "Asia/Kolkata",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(now);
+  const [booking, dailyOp, vehicles, vehicleStatuses, attendanceForDate, availability] =
+    await Promise.all([
+      findExistingBooking(studentId, date),
+      findDailyOperation(date, studentId),
+      getAllVehicles(),
+      getVehicleStatusForDate(date),
+      getAttendanceForDate(date),
+      evaluateDateAvailability(date),
+    ]);
 
-  const [hour, minute] = currentTime.split(":").map(Number);
-  const currentMinutes = hour * 60 + minute;
+  const meta = getStudentMeta(studentId);
+  const routes = listRoutes();
+  const routeObj = routes.find((r) => r.routeCode === student.route);
+  const stops = listStops(student.route);
+  const stop = meta.pickupStopId ? stops.find((s) => s.stopId === meta.pickupStopId) : undefined;
 
-  const bookingWindowOpen = currentMinutes < 21 * 60;
-
-  const [
-    booking,
-    dailyOp,
-    vehicles,
-    vehicleStatuses,
-    attendanceForDate,
-    holidayOnBookableDate,
-  ] = await Promise.all([
-    findExistingBooking(studentId, date),
-    findDailyOperation(date, studentId),
-    getAllVehicles(),
-    getVehicleStatusForDate(date),
-    getAttendanceForDate(date),
-    isBookableDay ? getNonWorkingDay(bookableDate) : Promise.resolve(null),
-  ]);
-
-  const operationalVehicleId = resolveOperationalVehicle(
-    studentId,
-    booking,
-    dailyOp,
-  );
+  const operationalVehicleId = resolveOperationalVehicle(studentId, booking, dailyOp);
   const statusForOperationalVehicle = operationalVehicleId
-    ? (vehicleStatuses.find((v) => v.vehicleId === operationalVehicleId)
-        ?.status ?? null)
+    ? vehicleStatuses.find((v) => v.vehicleId === operationalVehicleId)?.status ?? null
     : null;
   const vehicleSent =
-    statusForOperationalVehicle === "Sent"
-      ? true
-      : statusForOperationalVehicle === "Not Sent"
-        ? false
-        : null;
+    statusForOperationalVehicle === "Sent" ? true : statusForOperationalVehicle === "Not Sent" ? false : null;
 
-  const myAttendance =
-    attendanceForDate.find((a) => a.studentId === studentId) || null;
-  const driverMarkedPresent = myAttendance
-    ? myAttendance.status === "Present"
-    : null;
+  const myAttendance = attendanceForDate.find((a) => a.studentId === studentId) || null;
+  const driverMarkedPresent = myAttendance ? myAttendance.status === "Present" : null;
 
   const attendance = deriveAttendanceStatus({
     operationalVehicleId,
@@ -113,24 +75,34 @@ export async function GET(req: Request) {
   });
 
   const vehicleNumber = (id: string | null) =>
-    id ? (vehicles.find((v) => v.vehicleId === id)?.vehicleNumber ?? id) : null;
+    id ? vehicles.find((v) => v.vehicleId === id)?.vehicleNumber ?? id : null;
+
+  const activeExamPeriods = listExamPeriods().filter((p) => p.active && p.endDate >= todayKey());
+  const coordinatorRoutes = getCoordinatorRoutesForStudent(studentId);
 
   return NextResponse.json({
     date,
     isToday: date === todayKey(),
     isBookableDay,
     bookableDate,
-    bookingWindowOpen,
+    routeCode: student.route,
+    routeName: routeObj?.name || `SAITM ${student.route}`,
+    pickupStopId: stop?.stopId || null,
+    pickupStopName: stop?.stopName || null,
+    stopSequence: stop?.sequenceNumber || null,
+    expectedPickupTime: stop?.expectedPickupTime || null,
+    isRegularHosteler: Boolean(meta.isRegularHosteler),
     defaultVehicleId: student.defaultVehicleId,
     defaultVehicleNumber: vehicleNumber(student.defaultVehicleId),
     booked: !!booking,
     operationalVehicleId,
     operationalVehicleNumber: vehicleNumber(operationalVehicleId),
     clubbed: !!dailyOp?.clubbed,
-    vehicleStatus: statusForOperationalVehicle, // "Sent" | "Not Sent" | null
-    attendance, // "Present" | "Absent - Student" | "Absent - Vehicle Not Sent" | "Pending" | "Not Booked"
-    holidayOnBookableDate: holidayOnBookableDate
-      ? holidayOnBookableDate.reason
-      : null,
+    vehicleStatus: statusForOperationalVehicle,
+    attendance,
+    holidayOnBookableDate: !availability.available && isBookableDay ? availability.reason : null,
+    availability,
+    activeExamPeriods,
+    coordinatorRoutes,
   });
 }

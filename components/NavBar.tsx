@@ -6,19 +6,22 @@ import { usePathname } from "next/navigation";
 import { signOut, useSession } from "next-auth/react";
 import clsx from "clsx";
 
-const LINKS_BY_ROLE: Record<string, { href: string; label: string }[]> = {
-  student: [{ href: "/student", label: "My Transport" }],
-  driver: [{ href: "/driver", label: "Attendance" }],
-  incharge: [
-    { href: "/incharge/dashboard", label: "Daily Dashboard" },
-    { href: "/incharge/clubbing", label: "Clubbing" },
-    { href: "/incharge/holidays", label: "Holidays" },
-    { href: "/incharge/vehicles", label: "Vehicles" },
-    { href: "/incharge/students", label: "Students" },
-    { href: "/incharge/drivers", label: "Drivers" },
-    { href: "/incharge/reports", label: "Reports" },
-  ],
-};
+const INCHARGE_LINKS = [
+  { href: "/incharge/dashboard", label: "Dashboard" },
+  { href: "/incharge/attendance", label: "Attendance" },
+  { href: "/incharge/routes", label: "Routes & Stops" },
+  { href: "/incharge/calendar", label: "Calendar" },
+  { href: "/incharge/exams", label: "Exams" },
+  { href: "/incharge/clubbing", label: "Clubbing" },
+  { href: "/incharge/students", label: "Students" },
+  { href: "/incharge/drivers", label: "Drivers" },
+  { href: "/incharge/vehicles", label: "Vehicles" },
+  { href: "/incharge/coordinators", label: "Coordinators" },
+  { href: "/incharge/driver-permissions", label: "Driver Perms" },
+  { href: "/incharge/hostelers", label: "Hostelers" },
+  { href: "/incharge/reports", label: "Reports" },
+  { href: "/incharge/audit-logs", label: "Audit Logs" },
+];
 
 export default function NavBar() {
   const { data: session } = useSession();
@@ -26,78 +29,118 @@ export default function NavBar() {
   const [open, setOpen] = useState(false);
 
   const role = session?.user?.role;
-  const links = role ? LINKS_BY_ROLE[role] || [] : [];
+  const isCoordinator = ((session?.user?.coordinatorRoutes || []) as string[]).length > 0;
+
+  let links: { href: string; label: string }[] = [];
+  if (role === "student") {
+    links = [{ href: "/student", label: "My Bus" }];
+    if (isCoordinator) links.push({ href: "/coordinator", label: "Coordinator" });
+    links.push({ href: "/profile", label: "Account" });
+  } else if (role === "driver") {
+    links = [
+      { href: "/driver", label: "Attendance" },
+      { href: "/profile", label: "Account" },
+    ];
+  } else if (role === "incharge") {
+    links = [...INCHARGE_LINKS, { href: "/profile", label: "Account" }];
+  }
 
   return (
-    <nav className="border-b border-slate-200 bg-white">
-      <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3">
-        <div className="flex items-center gap-2">
-          <span className="text-lg font-bold text-brand-600">🚌 College Transport</span>
-        </div>
+    <nav className="sticky top-0 z-30 border-b border-brand-700 bg-brand-500 text-white shadow-sm">
+      <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-2.5">
+        <Link href="/" className="flex items-center gap-2.5">
+          <img
+            src="/saitm-crest.png"
+            alt="SAITM Crest"
+            className="h-9 w-9 rounded-full border border-accent-200 bg-white object-contain p-0.5"
+          />
+          <div className="leading-tight">
+            <div className="text-sm font-bold tracking-wide text-white">SAITM Transport</div>
+            <div className="text-[10px] font-medium text-accent-100">
+              St. Andrews Group of Institutions
+            </div>
+          </div>
+        </Link>
 
-        {/* Desktop links */}
-        <div className="hidden items-center gap-1 md:flex">
-          {links.map((link) => (
+        {/* Desktop compact links for student/driver; drawer for dense incharge menu */}
+        <div className="hidden items-center gap-1 lg:flex">
+          {links.slice(0, role === "incharge" ? 7 : links.length).map((link) => (
             <Link
               key={link.href}
               href={link.href}
               className={clsx(
-                "rounded-md px-3 py-2 text-sm font-medium",
+                "rounded-md px-2.5 py-1.5 text-xs font-medium transition",
                 pathname === link.href
-                  ? "bg-brand-50 text-brand-700"
-                  : "text-slate-600 hover:bg-slate-100"
+                  ? "bg-white text-brand-700"
+                  : "text-brand-50 hover:bg-brand-600"
               )}
             >
               {link.label}
             </Link>
           ))}
+          {role === "incharge" && (
+            <button
+              onClick={() => setOpen((o) => !o)}
+              className="rounded-md px-2.5 py-1.5 text-xs font-medium text-accent-100 hover:bg-brand-600"
+            >
+              More ▾
+            </button>
+          )}
           {session && (
             <button
               onClick={() => signOut({ callbackUrl: "/login" })}
-              className="ml-2 rounded-md px-3 py-2 text-sm font-medium text-slate-500 hover:bg-slate-100"
+              className="ml-1 rounded-md border border-brand-300/60 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-brand-600"
             >
               Sign out
             </button>
           )}
         </div>
 
-        {/* Mobile hamburger */}
+        {/* Mobile / tablet hamburger */}
         <button
-          className="rounded-md p-2 text-slate-600 hover:bg-slate-100 md:hidden"
+          className="rounded-md p-2 text-white hover:bg-brand-600 lg:hidden"
           onClick={() => setOpen((o) => !o)}
-          aria-label="Toggle menu"
+          aria-label="Toggle navigation menu"
         >
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <path d="M3 6h18M3 12h18M3 18h18" />
+            {open ? <path d="M6 6l12 12M18 6L6 18" /> : <path d="M3 6h18M3 12h18M3 18h18" />}
           </svg>
         </button>
       </div>
 
-      {/* Mobile menu */}
+      {/* Expandable drawer (mobile + desktop 'More' for Incharge) */}
       {open && (
-        <div className="border-t border-slate-200 px-4 py-2 md:hidden">
-          {links.map((link) => (
-            <Link
-              key={link.href}
-              href={link.href}
-              onClick={() => setOpen(false)}
-              className={clsx(
-                "block rounded-md px-3 py-2 text-sm font-medium",
-                pathname === link.href
-                  ? "bg-brand-50 text-brand-700"
-                  : "text-slate-600 hover:bg-slate-100"
-              )}
-            >
-              {link.label}
-            </Link>
-          ))}
+        <div className="border-t border-brand-600 bg-brand-600 px-4 py-3">
+          <div className="mx-auto grid max-w-7xl grid-cols-2 gap-1.5 sm:grid-cols-3 md:grid-cols-4">
+            {links.map((link) => (
+              <Link
+                key={link.href}
+                href={link.href}
+                onClick={() => setOpen(false)}
+                className={clsx(
+                  "rounded-lg px-3 py-2 text-sm font-medium transition",
+                  pathname === link.href
+                    ? "bg-white text-brand-700"
+                    : "text-brand-50 hover:bg-brand-700"
+                )}
+              >
+                {link.label}
+              </Link>
+            ))}
+          </div>
           {session && (
-            <button
-              onClick={() => signOut({ callbackUrl: "/login" })}
-              className="mt-1 block w-full rounded-md px-3 py-2 text-left text-sm font-medium text-slate-500 hover:bg-slate-100"
-            >
-              Sign out
-            </button>
+            <div className="mx-auto mt-3 flex max-w-7xl items-center justify-between border-t border-brand-500 pt-2.5">
+              <span className="text-xs text-accent-100">
+                {session.user.name} ({session.user.role}
+                {isCoordinator ? " · coordinator" : ""})
+              </span>
+              <button
+                onClick={() => signOut({ callbackUrl: "/login" })}
+                className="rounded-lg bg-brand-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-900"
+              >
+                Sign out
+              </button>
+            </div>
           )}
         </div>
       )}
