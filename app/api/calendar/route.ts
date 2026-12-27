@@ -4,18 +4,16 @@ import { requireRole, requireSession } from "@/lib/apiAuth";
 import { evaluateDateAvailability } from "@/lib/calendarService";
 import { addDays, listDateRange } from "@/lib/dateUtils";
 import {
-  addCalendarRule,
-  deleteCalendarOverride,
-  deleteCalendarRule,
-  listCalendarOverrides,
-  listCalendarRules,
-  toggleCalendarRule,
-  upsertCalendarOverride,
-  addSaitmAudit,
-} from "@/lib/saitmStore";
+  dbAddCalendarRule,
+  dbAddSaitmAudit,
+  dbDeleteCalendarOverride,
+  dbDeleteCalendarRule,
+  dbListCalendarOverrides,
+  dbListCalendarRules,
+  dbToggleCalendarRule,
+  dbUpsertCalendarOverride,
+} from "@/lib/supabaseSaitmStore";
 
-/** GET /api/calendar?start=yyyy-MM-dd&end=yyyy-MM-dd — returns rules, overrides,
- * and optional computed availability for a range. */
 export async function GET(req: Request) {
   const session = await requireSession();
   if (session instanceof NextResponse) return session;
@@ -24,8 +22,10 @@ export async function GET(req: Request) {
   const start = searchParams.get("start");
   const end = searchParams.get("end");
 
-  const rules = listCalendarRules();
-  const overrides = listCalendarOverrides();
+  const [rules, overrides] = await Promise.all([
+    dbListCalendarRules(),
+    dbListCalendarOverrides(),
+  ]);
 
   let availability = undefined;
   if (start && end && /^\d{4}-\d{2}-\d{2}$/.test(start) && /^\d{4}-\d{2}-\d{2}$/.test(end)) {
@@ -67,14 +67,14 @@ export async function POST(req: Request) {
   const actor = session.user.name || session.user.id;
 
   if (parsed.data.kind === "rule") {
-    const rule = addCalendarRule({
+    const rule = await dbAddCalendarRule({
       ruleType: parsed.data.ruleType,
       dayOfWeek: parsed.data.dayOfWeek,
       targetDate: parsed.data.targetDate,
       reason: parsed.data.reason,
       createdBy: actor,
     });
-    addSaitmAudit(
+    await dbAddSaitmAudit(
       actor,
       "CREATE",
       "CalendarRule",
@@ -85,11 +85,10 @@ export async function POST(req: Request) {
     return NextResponse.json({ success: true, rule });
   }
 
-  // Temporary override — expires automatically at end of the last overridden date (23:59:59 IST)
   const createdOverrides = [];
   for (const d of parsed.data.dates) {
     const expiresAt = `${addDays(d, 1)}T00:00:00+05:30`;
-    const ov = upsertCalendarOverride({
+    const ov = await dbUpsertCalendarOverride({
       targetDate: d,
       overrideType: parsed.data.overrideType,
       reason: parsed.data.reason,
@@ -99,7 +98,7 @@ export async function POST(req: Request) {
     });
     createdOverrides.push(ov);
   }
-  addSaitmAudit(
+  await dbAddSaitmAudit(
     actor,
     "UPSERT",
     "CalendarOverride",
@@ -121,12 +120,11 @@ export async function PATCH(req: Request) {
 
   const body = await req.json();
   const parsed = patchSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json({ error: "Invalid request." }, { status: 400 });
-  }
-  const ok = toggleCalendarRule(parsed.data.ruleId, parsed.data.active);
+  if (!parsed.success) return NextResponse.json({ error: "Invalid request." }, { status: 400 });
+
+  const ok = await dbToggleCalendarRule(parsed.data.ruleId, parsed.data.active);
   if (!ok) return NextResponse.json({ error: "Rule not found." }, { status: 404 });
-  addSaitmAudit(
+  await dbAddSaitmAudit(
     session.user.name || session.user.id,
     "UPDATE",
     "CalendarRule",
@@ -139,7 +137,7 @@ export async function PATCH(req: Request) {
 
 const deleteSchema = z.object({
   kind: z.enum(["rule", "override"]),
-  id: z.string().min(1), // ruleId or targetDate for override
+  id: z.string().min(1),
 });
 
 export async function DELETE(req: Request) {
@@ -148,17 +146,15 @@ export async function DELETE(req: Request) {
 
   const body = await req.json();
   const parsed = deleteSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json({ error: "Invalid request." }, { status: 400 });
-  }
+  if (!parsed.success) return NextResponse.json({ error: "Invalid request." }, { status: 400 });
 
   const ok =
     parsed.data.kind === "rule"
-      ? deleteCalendarRule(parsed.data.id)
-      : deleteCalendarOverride(parsed.data.id);
+      ? await dbDeleteCalendarRule(parsed.data.id)
+      : await dbDeleteCalendarOverride(parsed.data.id);
   if (!ok) return NextResponse.json({ error: "Not found." }, { status: 404 });
 
-  addSaitmAudit(
+  await dbAddSaitmAudit(
     session.user.name || session.user.id,
     "DELETE",
     parsed.data.kind === "rule" ? "CalendarRule" : "CalendarOverride",

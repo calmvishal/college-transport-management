@@ -1,14 +1,19 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireRole, requireSession } from "@/lib/apiAuth";
-import { addSaitmAudit, deleteRoute, listRoutes, listStops, upsertRoute } from "@/lib/saitmStore";
+import {
+  dbAddSaitmAudit,
+  dbDeleteRoute,
+  dbListRoutes,
+  dbListStops,
+  dbUpsertRoute,
+} from "@/lib/supabaseSaitmStore";
 
-/** GET /api/routes — list routes and stops (scoped for non-incharge). */
 export async function GET() {
   const session = await requireSession();
   if (session instanceof NextResponse) return session;
 
-  const allRoutes = listRoutes();
+  const allRoutes = await dbListRoutes();
   const scoped =
     session.user.role === "incharge"
       ? allRoutes
@@ -18,10 +23,12 @@ export async function GET() {
             (session.user.coordinatorRoutes || []).includes(r.routeCode)
         );
 
-  const routesWithStops = scoped.map((r) => ({
-    ...r,
-    stops: listStops(r.routeCode),
-  }));
+  const routesWithStops = await Promise.all(
+    scoped.map(async (r) => ({
+      ...r,
+      stops: await dbListStops(r.routeCode),
+    }))
+  );
 
   return NextResponse.json({ routes: routesWithStops });
 }
@@ -44,8 +51,8 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Invalid route payload.", details: parsed.error.flatten() }, { status: 400 });
   }
 
-  const route = upsertRoute(parsed.data);
-  addSaitmAudit(
+  const route = await dbUpsertRoute(parsed.data);
+  await dbAddSaitmAudit(
     session.user.name || session.user.id,
     parsed.data.routeId ? "UPDATE" : "CREATE",
     "Route",
@@ -74,8 +81,8 @@ export async function PATCH(req: Request) {
     return NextResponse.json({ error: "Invalid route update.", details: parsed.error.flatten() }, { status: 400 });
   }
 
-  const route = upsertRoute(parsed.data);
-  addSaitmAudit(
+  const route = await dbUpsertRoute(parsed.data);
+  await dbAddSaitmAudit(
     session.user.name || session.user.id,
     "UPDATE",
     "Route",
@@ -96,15 +103,12 @@ export async function DELETE(req: Request) {
 
   const body = await req.json();
   const parsed = deleteSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json({ error: "Invalid request." }, { status: 400 });
-  }
+  if (!parsed.success) return NextResponse.json({ error: "Invalid request." }, { status: 400 });
 
-  const res = deleteRoute(parsed.data.routeId);
-  if (!res.ok) {
-    return NextResponse.json({ error: "Route not found." }, { status: 404 });
-  }
-  addSaitmAudit(
+  const res = await dbDeleteRoute(parsed.data.routeId);
+  if (!res.ok) return NextResponse.json({ error: "Route not found." }, { status: 404 });
+
+  await dbAddSaitmAudit(
     session.user.name || session.user.id,
     "DELETE",
     "Route",

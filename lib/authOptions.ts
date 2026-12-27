@@ -3,7 +3,7 @@ import type { NextAuthOptions } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
 import bcrypt from "bcryptjs";
 import { getUserByAuthId } from "./repository";
-import { getCoordinatorRoutesForStudent, getPasswordOverride } from "./saitmStore";
+import { dbGetCoordinatorRoutesForStudent, dbGetPasswordOverride } from "./supabaseSaitmStore";
 
 export const authOptions: NextAuthOptions = {
   session: { strategy: "jwt" },
@@ -23,14 +23,14 @@ export const authOptions: NextAuthOptions = {
         const user = await getUserByAuthId(credentials.authId);
         if (!user || user.status !== "Active") return null;
 
-        const override = getPasswordOverride(user.authId);
+        const override = await dbGetPasswordOverride(user.authId);
         const hashToVerify = override ? override.passwordHash : user.passwordHash;
         const valid = await bcrypt.compare(credentials.password, hashToVerify);
         if (!valid) return null;
 
         const coordinatorRoutes =
           user.role === "student" && user.studentId
-            ? getCoordinatorRoutesForStudent(user.studentId)
+            ? await dbGetCoordinatorRoutesForStudent(user.studentId)
             : [];
 
         return {
@@ -61,9 +61,8 @@ export const authOptions: NextAuthOptions = {
       if (trigger === "update" && session?.forcePasswordChange === false) {
         token.forcePasswordChange = false;
       }
-      // Refresh coordinator route assignments dynamically if student logs in
       if (token.role === "student" && token.studentId) {
-        token.coordinatorRoutes = getCoordinatorRoutesForStudent(token.studentId);
+        token.coordinatorRoutes = await dbGetCoordinatorRoutesForStudent(token.studentId);
       }
       return token;
     },

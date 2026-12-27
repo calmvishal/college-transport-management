@@ -9,7 +9,7 @@ import {
   getStudentById,
   initDailyOperation,
 } from "@/lib/repository";
-import { addSaitmAudit, listExamPeriods, recordExamPeriodBooking } from "@/lib/saitmStore";
+import { dbAddSaitmAudit, dbListExamPeriods, dbRecordExamPeriodBooking } from "@/lib/supabaseSaitmStore";
 
 const batchSchema = z.object({
   examPeriodId: z.string().min(1),
@@ -34,7 +34,8 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Invalid request.", details: parsed.error.flatten() }, { status: 400 });
   }
 
-  const period = listExamPeriods().find((p) => p.examPeriodId === parsed.data.examPeriodId && p.active);
+  const periods = await dbListExamPeriods();
+  const period = periods.find((p) => p.examPeriodId === parsed.data.examPeriodId && p.active);
   if (!period) {
     return NextResponse.json({ error: "Selected exam period is not active." }, { status: 404 });
   }
@@ -89,12 +90,12 @@ export async function POST(req: Request) {
       changedAt: timestamp,
       reason: `Exam Period: ${period.name}`,
     });
-    recordExamPeriodBooking(period.examPeriodId, studentId, travelDate, bookingId);
+    await dbRecordExamPeriodBooking(period.examPeriodId, studentId, travelDate, bookingId);
     results.push({ date: travelDate, success: true, message: "Booked." });
   }
 
   const bookedCount = results.filter((r) => r.success).length;
-  addSaitmAudit(
+  await dbAddSaitmAudit(
     session.user.name || studentId,
     "EXAM_BATCH_BOOK",
     "ExamPeriod",

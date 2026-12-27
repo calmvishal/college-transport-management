@@ -63,13 +63,13 @@ export default function NavBar() {
         </Link>
 
         {/* Desktop compact links for student/driver; drawer for dense incharge menu */}
-        <div className="hidden items-center gap-1 lg:flex">
-          {links.slice(0, role === "incharge" ? 7 : links.length).map((link) => (
+        <div className="hidden items-center gap-1 whitespace-nowrap lg:flex">
+          {links.slice(0, role === "incharge" ? 6 : links.length).map((link) => (
             <Link
               key={link.href}
               href={link.href}
               className={clsx(
-                "rounded-md px-2.5 py-1.5 text-xs font-medium transition",
+                "shrink-0 rounded-md px-2.5 py-1.5 text-xs font-medium transition",
                 pathname === link.href
                   ? "bg-white text-brand-700"
                   : "text-brand-50 hover:bg-brand-600"
@@ -81,7 +81,7 @@ export default function NavBar() {
           {role === "incharge" && (
             <button
               onClick={() => setOpen((o) => !o)}
-              className="rounded-md px-2.5 py-1.5 text-xs font-medium text-accent-100 hover:bg-brand-600"
+              className="shrink-0 rounded-md px-2.5 py-1.5 text-xs font-medium text-accent-100 hover:bg-brand-600"
             >
               More ▾
             </button>
@@ -89,7 +89,7 @@ export default function NavBar() {
           {session && (
             <button
               onClick={() => signOut({ callbackUrl: "/login" })}
-              className="ml-1 rounded-md border border-brand-300/60 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-brand-600"
+              className="ml-1 shrink-0 whitespace-nowrap rounded-md border border-brand-300/60 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-brand-600"
             >
               Sign out
             </button>

@@ -5,20 +5,18 @@ import { evaluateDateAvailability } from "@/lib/calendarService";
 import { listDateRange } from "@/lib/dateUtils";
 import { findExistingBooking } from "@/lib/repository";
 import {
-  addSaitmAudit,
-  createExamPeriod,
-  listExamPeriodBookings,
-  listExamPeriods,
-  updateExamPeriod,
-} from "@/lib/saitmStore";
+  dbAddSaitmAudit,
+  dbCreateExamPeriod,
+  dbListExamPeriodBookings,
+  dbListExamPeriods,
+  dbUpdateExamPeriod,
+} from "@/lib/supabaseSaitmStore";
 
-/** GET /api/exam-periods — returns exam periods. For students, also includes
- * per-date eligibility + alreadyBooked status for active exam periods. */
 export async function GET() {
   const session = await requireSession();
   if (session instanceof NextResponse) return session;
 
-  const periods = listExamPeriods();
+  const periods = await dbListExamPeriods();
   if (session.user.role === "student" && session.user.studentId) {
     const active = periods.filter((p) => p.active);
     const enriched = await Promise.all(
@@ -42,10 +40,12 @@ export async function GET() {
     return NextResponse.json({ examPeriods: enriched });
   }
 
-  const withCounts = periods.map((p) => ({
-    ...p,
-    bookingCount: listExamPeriodBookings(p.examPeriodId).length,
-  }));
+  const withCounts = await Promise.all(
+    periods.map(async (p) => ({
+      ...p,
+      bookingCount: (await dbListExamPeriodBookings(p.examPeriodId)).length,
+    }))
+  );
   return NextResponse.json({ examPeriods: withCounts });
 }
 
@@ -70,11 +70,11 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "End date must be on or after start date." }, { status: 400 });
   }
 
-  const period = createExamPeriod({
+  const period = await dbCreateExamPeriod({
     ...parsed.data,
     createdBy: session.user.name || session.user.id,
   });
-  addSaitmAudit(
+  await dbAddSaitmAudit(
     session.user.name || session.user.id,
     "CREATE",
     "ExamPeriod",
@@ -104,10 +104,10 @@ export async function PATCH(req: Request) {
     return NextResponse.json({ error: "Invalid request.", details: parsed.error.flatten() }, { status: 400 });
   }
   const { examPeriodId, ...patch } = parsed.data;
-  const updated = updateExamPeriod(examPeriodId, patch);
+  const updated = await dbUpdateExamPeriod(examPeriodId, patch);
   if (!updated) return NextResponse.json({ error: "Exam period not found." }, { status: 404 });
 
-  addSaitmAudit(
+  await dbAddSaitmAudit(
     session.user.name || session.user.id,
     "UPDATE",
     "ExamPeriod",

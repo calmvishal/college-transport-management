@@ -8,7 +8,7 @@ import {
   getStudentById,
   initDailyOperation,
 } from "@/lib/repository";
-import { addSaitmAudit } from "@/lib/saitmStore";
+import { dbAddSaitmAudit } from "@/lib/supabaseSaitmStore";
 import { nextBookableDateKey } from "@/lib/dateUtils";
 
 /** POST /api/booking — student books transport for the next bookable day.
@@ -72,7 +72,7 @@ export async function POST() {
     reason: "",
   });
 
-  addSaitmAudit(
+  await dbAddSaitmAudit(
     session.user.name || studentId,
     "CREATE",
     "Booking",

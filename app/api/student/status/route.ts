@@ -10,19 +10,15 @@ import {
   getVehicleStatusForDate,
 } from "@/lib/repository";
 import {
-  getCoordinatorRoutesForStudent,
-  getStudentMeta,
-  listExamPeriods,
-  listRoutes,
-  listStops,
-} from "@/lib/saitmStore";
+  dbGetCoordinatorRoutesForStudent,
+  dbGetStudentMeta,
+  dbListExamPeriods,
+  dbListRoutes,
+  dbListStops,
+} from "@/lib/supabaseSaitmStore";
 import { nextBookableDateKey, todayKey } from "@/lib/dateUtils";
 import { deriveAttendanceStatus, resolveOperationalVehicle } from "@/lib/transportLogic";
 
-/** GET /api/student/status?date=yyyy-MM-dd — powers the upgraded Student
- * dashboard with My Bus Details (route, stop, sequence, pickup time),
- * booking availability from the centralized calendar service, active exam
- * periods, and coordinator route indicators. */
 export async function GET(req: Request) {
   const session = await requireRole(["student"]);
   if (session instanceof NextResponse) return session;
@@ -42,20 +38,33 @@ export async function GET(req: Request) {
   const bookableDate = nextBookableDateKey();
   const isBookableDay = date === bookableDate;
 
-  const [booking, dailyOp, vehicles, vehicleStatuses, attendanceForDate, availability] =
-    await Promise.all([
-      findExistingBooking(studentId, date),
-      findDailyOperation(date, studentId),
-      getAllVehicles(),
-      getVehicleStatusForDate(date),
-      getAttendanceForDate(date),
-      evaluateDateAvailability(date),
-    ]);
+  const [
+    booking,
+    dailyOp,
+    vehicles,
+    vehicleStatuses,
+    attendanceForDate,
+    availability,
+    meta,
+    routes,
+    stops,
+    examPeriods,
+    coordinatorRoutes,
+  ] = await Promise.all([
+    findExistingBooking(studentId, date),
+    findDailyOperation(date, studentId),
+    getAllVehicles(),
+    getVehicleStatusForDate(date),
+    getAttendanceForDate(date),
+    evaluateDateAvailability(date),
+    dbGetStudentMeta(studentId),
+    dbListRoutes(),
+    dbListStops(student.route),
+    dbListExamPeriods(),
+    dbGetCoordinatorRoutesForStudent(studentId),
+  ]);
 
-  const meta = getStudentMeta(studentId);
-  const routes = listRoutes();
   const routeObj = routes.find((r) => r.routeCode === student.route);
-  const stops = listStops(student.route);
   const stop = meta.pickupStopId ? stops.find((s) => s.stopId === meta.pickupStopId) : undefined;
 
   const operationalVehicleId = resolveOperationalVehicle(studentId, booking, dailyOp);
@@ -77,8 +86,7 @@ export async function GET(req: Request) {
   const vehicleNumber = (id: string | null) =>
     id ? vehicles.find((v) => v.vehicleId === id)?.vehicleNumber ?? id : null;
 
-  const activeExamPeriods = listExamPeriods().filter((p) => p.active && p.endDate >= todayKey());
-  const coordinatorRoutes = getCoordinatorRoutesForStudent(studentId);
+  const activeExamPeriods = examPeriods.filter((p) => p.active && p.endDate >= todayKey());
 
   return NextResponse.json({
     date,

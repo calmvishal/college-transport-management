@@ -11,21 +11,18 @@ import {
   upsertAttendance,
 } from "@/lib/repository";
 import {
-  addSaitmAudit,
-  getAllStudentMeta,
-  listAttendanceNotesForDate,
-  listRoutes,
-  listStops,
-} from "@/lib/saitmStore";
+  dbAddSaitmAudit,
+  dbGetAllStudentMeta,
+  dbListAttendanceNotesForDate,
+  dbListRoutes,
+  dbListStops,
+} from "@/lib/supabaseSaitmStore";
 import {
   buildStudentDailyViews,
   buildVehicleSentMap,
   enrichAndSortByStopSequence,
 } from "@/lib/transportLogic";
 
-/** GET /api/attendance?date=yyyy-MM-dd — driver's stop-ordered roster,
- * route stop timings, hosteler flags, single-day notes, and active
- * attendance permission status. */
 export async function GET(req: Request) {
   const session = await requireRole(["driver"]);
   if (session instanceof NextResponse) return session;
@@ -41,19 +38,24 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: "This driver has no assigned vehicle." }, { status: 400 });
   }
 
-  const [students, bookings, dailyOps, vehicleStatuses, attendance, permission] = await Promise.all([
-    getAllStudents(),
-    getBookingsForDate(date),
-    getDailyOperationsForDate(date),
-    getVehicleStatusForDate(date),
-    getAttendanceForDate(date),
-    canDriverMarkAttendance({
-      driverIdOrUserId: session.user.id,
-      vehicleId,
-      routeCode: session.user.route,
-      date,
-    }),
-  ]);
+  const [students, bookings, dailyOps, vehicleStatuses, attendance, permission, stops, routes, notes, meta] =
+    await Promise.all([
+      getAllStudents(),
+      getBookingsForDate(date),
+      getDailyOperationsForDate(date),
+      getVehicleStatusForDate(date),
+      getAttendanceForDate(date),
+      canDriverMarkAttendance({
+        driverIdOrUserId: session.user.id,
+        vehicleId,
+        routeCode: session.user.route,
+        date,
+      }),
+      dbListStops(session.user.route),
+      dbListRoutes(),
+      dbListAttendanceNotesForDate(date, session.user.route),
+      dbGetAllStudentMeta(),
+    ]);
 
   const vehicleSentMap = buildVehicleSentMap(vehicleStatuses);
   const allViews = buildStudentDailyViews({
@@ -65,13 +67,11 @@ export async function GET(req: Request) {
     attendance,
   });
 
-  const stops = listStops(session.user.route);
-  const routeObj = listRoutes().find((r) => r.routeCode === session.user.route);
-  const notes = listAttendanceNotesForDate(date, session.user.route);
+  const routeObj = routes.find((r) => r.routeCode === session.user.route);
   const roster = enrichAndSortByStopSequence({
     views: allViews.filter((v) => v.operationalVehicleId === vehicleId),
     stops,
-    studentMeta: getAllStudentMeta(),
+    studentMeta: meta,
     notes,
   });
   const vehicleSent = vehicleSentMap.get(vehicleId) ?? null;
@@ -101,9 +101,6 @@ const submitSchema = z.object({
     .min(1),
 });
 
-/** POST /api/attendance — enforces driver attendance permissions AND
- * verifies every submitted student belongs to this driver's operational
- * roster for the requested date. */
 export async function POST(req: Request) {
   const session = await requireRole(["driver"]);
   if (session instanceof NextResponse) return session;
@@ -133,9 +130,7 @@ export async function POST(req: Request) {
     getVehicleStatusForDate(date),
   ]);
   const vehicleSentMap = buildVehicleSentMap(vehicleStatuses);
-  const vehicleSent = vehicleSentMap.get(vehicleId);
-
-  if (vehicleSent === false) {
+  if (vehicleSentMap.get(vehicleId) === false) {
     return NextResponse.json(
       {
         error:
@@ -146,10 +141,8 @@ export async function POST(req: Request) {
     );
   }
 
-  // Verify submitted students are actually on this driver's operational roster
   const opByStudent = new Map(dailyOps.map((o) => [o.studentId, o.operationalVehicleId]));
   const bookingByStudent = new Map(bookings.map((b) => [b.studentId, b.defaultVehicleId]));
-
   const timestamp = new Date().toISOString();
   let updatedCount = 0;
 
@@ -175,7 +168,7 @@ export async function POST(req: Request) {
     updatedCount++;
   }
 
-  addSaitmAudit(
+  await dbAddSaitmAudit(
     session.user.name || session.user.id,
     "MARK_ATTENDANCE",
     "Attendance",

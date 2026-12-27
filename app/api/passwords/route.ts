@@ -4,10 +4,12 @@ import crypto from "crypto";
 import { z } from "zod";
 import { requireRole, requireSession } from "@/lib/apiAuth";
 import { getAllUsers, getUserByAuthId } from "@/lib/repository";
-import { addSaitmAudit, getPasswordOverride, setPasswordOverride } from "@/lib/saitmStore";
+import {
+  dbAddSaitmAudit,
+  dbGetPasswordOverride,
+  dbSetPasswordOverride,
+} from "@/lib/supabaseSaitmStore";
 
-/** GET /api/passwords — Incharge lists student/driver accounts on their route
- * for password reset search (NEVER returns password hashes). */
 export async function GET(req: Request) {
   const session = await requireRole(["incharge"]);
   if (session instanceof NextResponse) return session;
@@ -16,7 +18,7 @@ export async function GET(req: Request) {
   const q = (searchParams.get("q") || "").trim().toLowerCase();
 
   const users = await getAllUsers();
-  const accounts = users
+  const filtered = users
     .filter((u) => u.route === session.user.route && u.role !== "incharge")
     .filter((u) => {
       if (!q) return true;
@@ -26,9 +28,11 @@ export async function GET(req: Request) {
         (u.studentId || "").toLowerCase().includes(q) ||
         (u.vehicleId || "").toLowerCase().includes(q)
       );
-    })
-    .map((u) => {
-      const ov = getPasswordOverride(u.authId);
+    });
+
+  const accounts = await Promise.all(
+    filtered.map(async (u) => {
+      const ov = await dbGetPasswordOverride(u.authId);
       return {
         userId: u.userId,
         name: u.name,
@@ -39,7 +43,8 @@ export async function GET(req: Request) {
         status: u.status,
         forcePasswordChange: ov ? ov.forcePasswordChange : Boolean(u.forcePasswordChange),
       };
-    });
+    })
+  );
 
   return NextResponse.json({ accounts });
 }
@@ -75,7 +80,7 @@ export async function POST(req: Request) {
     const user = await getUserByAuthId(authId);
     if (!user) return NextResponse.json({ error: "Account not found." }, { status: 404 });
 
-    const ov = getPasswordOverride(user.authId);
+    const ov = await dbGetPasswordOverride(user.authId);
     const currentHash = ov ? ov.passwordHash : user.passwordHash;
     const valid = await bcrypt.compare(parsed.data.currentPassword, currentHash);
     if (!valid) {
@@ -83,12 +88,11 @@ export async function POST(req: Request) {
     }
 
     const newHash = await bcrypt.hash(parsed.data.newPassword, 10);
-    setPasswordOverride(user.authId, newHash, false);
-    addSaitmAudit(session.user.name || authId, "SELF_PASSWORD_CHANGE", "User", user.userId, "", "");
+    await dbSetPasswordOverride(user.authId, newHash, false);
+    await dbAddSaitmAudit(session.user.name || authId, "SELF_PASSWORD_CHANGE", "User", user.userId, "", "");
     return NextResponse.json({ success: true });
   }
 
-  // Administrative reset — strictly Incharge only, same route only
   if (session.user.role !== "incharge") {
     return NextResponse.json({ error: "Only Route Incharge can reset passwords." }, { status: 403 });
   }
@@ -102,9 +106,9 @@ export async function POST(req: Request) {
     parsed.data.newPassword ||
     `SAITM-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
   const hash = await bcrypt.hash(tempPassword, 10);
-  setPasswordOverride(target.authId, hash, parsed.data.forcePasswordChange);
+  await dbSetPasswordOverride(target.authId, hash, parsed.data.forcePasswordChange);
 
-  addSaitmAudit(
+  await dbAddSaitmAudit(
     session.user.name || session.user.id,
     "ADMIN_PASSWORD_RESET",
     "User",

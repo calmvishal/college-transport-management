@@ -13,17 +13,23 @@ import {
   recordAudit,
   updateStudent,
 } from "@/lib/repository";
-import { addSaitmAudit, getAllStudentMeta, listStops, setStudentMeta } from "@/lib/saitmStore";
+import {
+  dbAddSaitmAudit,
+  dbGetAllStudentMeta,
+  dbListStops,
+  dbSetStudentMeta,
+} from "@/lib/supabaseSaitmStore";
 
-/** GET /api/students — list students on the incharge's route, enriched with
- * pickup stop, expected pickup time, regular hosteler status, and login email. */
 export async function GET() {
   const session = await requireRole(["incharge"]);
   if (session instanceof NextResponse) return session;
 
-  const [students, users] = await Promise.all([getAllStudents(), getAllUsers()]);
-  const metaMap = getAllStudentMeta();
-  const stops = listStops(session.user.route);
+  const [students, users, metaMap, stops] = await Promise.all([
+    getAllStudents(),
+    getAllUsers(),
+    dbGetAllStudentMeta(),
+    dbListStops(session.user.route),
+  ]);
   const stopById = new Map(stops.map((s) => [s.stopId, s]));
   const emailByStudentId = new Map(
     users.filter((u) => u.role === "student" && u.studentId).map((u) => [u.studentId, u.authId])
@@ -70,16 +76,9 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Invalid request.", details: parsed.error.flatten() }, { status: 400 });
   }
 
-  const {
-    pickupStopId,
-    isRegularHosteler,
-    email,
-    useDefaultPassword,
-    password,
-    ...base
-  } = parsed.data;
-
+  const { pickupStopId, isRegularHosteler, email, useDefaultPassword, password, ...base } = parsed.data;
   const cleanEmail = (email || "").trim().toLowerCase();
+
   if (cleanEmail) {
     const existingUser = await getUserByAuthId(cleanEmail);
     if (existingUser) {
@@ -90,10 +89,7 @@ export async function POST(req: Request) {
     }
     const chosenPassword = useDefaultPassword ? "student123" : password.trim();
     if (chosenPassword.length < 6) {
-      return NextResponse.json(
-        { error: "Custom password must be at least 6 characters." },
-        { status: 400 }
-      );
+      return NextResponse.json({ error: "Custom password must be at least 6 characters." }, { status: 400 });
     }
   }
 
@@ -102,11 +98,13 @@ export async function POST(req: Request) {
     studentId,
     status: "Active",
     route: session.user.route,
+    pickupStopId: pickupStopId || undefined,
+    isRegularHosteler: Boolean(isRegularHosteler),
     ...base,
   });
 
   if (pickupStopId !== undefined || isRegularHosteler !== undefined) {
-    setStudentMeta(studentId, { pickupStopId, isRegularHosteler });
+    await dbSetStudentMeta(studentId, { pickupStopId, isRegularHosteler });
   }
 
   if (cleanEmail) {
@@ -131,15 +129,9 @@ export async function POST(req: Request) {
     "Student",
     studentId,
     "",
-    JSON.stringify({
-      ...base,
-      route: session.user.route,
-      pickupStopId,
-      isRegularHosteler,
-      loginEmail: cleanEmail || undefined,
-    })
+    JSON.stringify({ ...base, route: session.user.route, pickupStopId, isRegularHosteler, loginEmail: cleanEmail || undefined })
   );
-  addSaitmAudit(
+  await dbAddSaitmAudit(
     session.user.name || session.user.id,
     "CREATE",
     "Student",
@@ -185,13 +177,11 @@ export async function PATCH(req: Request) {
 
   if (Object.keys(patch).length > 0) {
     const updated = await updateStudent(studentId, patch);
-    if (!updated) {
-      return NextResponse.json({ error: "Student not found." }, { status: 404 });
-    }
+    if (!updated) return NextResponse.json({ error: "Student not found." }, { status: 404 });
   }
 
   if (pickupStopId !== undefined || isRegularHosteler !== undefined) {
-    setStudentMeta(studentId, { pickupStopId, isRegularHosteler });
+    await dbSetStudentMeta(studentId, { pickupStopId, isRegularHosteler });
   }
 
   await recordAudit(
@@ -202,7 +192,7 @@ export async function PATCH(req: Request) {
     "",
     JSON.stringify({ ...patch, pickupStopId, isRegularHosteler })
   );
-  addSaitmAudit(
+  await dbAddSaitmAudit(
     session.user.name || session.user.id,
     "UPDATE",
     "Student",

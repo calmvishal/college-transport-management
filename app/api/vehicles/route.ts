@@ -13,7 +13,7 @@ import {
   updateStudent,
   updateVehicle,
 } from "@/lib/repository";
-import { addSaitmAudit } from "@/lib/saitmStore";
+import { dbAddSaitmAudit } from "@/lib/supabaseSaitmStore";
 
 /** GET /api/vehicles — scoped to the caller's authorized route. */
 export async function GET() {
@@ -60,7 +60,7 @@ export async function POST(req: Request) {
     "",
     JSON.stringify({ ...parsed.data, route: session.user.route })
   );
-  addSaitmAudit(session.user.name || session.user.id, "CREATE", "Vehicle", vehicleId, "", parsed.data.vehicleNumber);
+  await dbAddSaitmAudit(session.user.name || session.user.id, "CREATE", "Vehicle", vehicleId, "", parsed.data.vehicleNumber);
 
   return NextResponse.json({ success: true, vehicleId });
 }
@@ -97,7 +97,7 @@ export async function PATCH(req: Request) {
   }
 
   await recordAudit(session.user.name || session.user.id, "UPDATE", "Vehicle", vehicleId, "", JSON.stringify(patch));
-  addSaitmAudit(session.user.name || session.user.id, "UPDATE", "Vehicle", vehicleId, "", JSON.stringify(patch));
+  await dbAddSaitmAudit(session.user.name || session.user.id, "UPDATE", "Vehicle", vehicleId, "", JSON.stringify(patch));
 
   return NextResponse.json({ success: true });
 }
@@ -153,7 +153,7 @@ export async function DELETE(req: Request) {
 
   const details = `${target.vehicleNumber} deleted (unassigned ${assignedDrivers.length} driver(s), ${assignedStudents.length} student(s))`;
   await recordAudit(session.user.name || session.user.id, "DELETE", "Vehicle", vehicleId, target.vehicleNumber, details);
-  addSaitmAudit(session.user.name || session.user.id, "DELETE", "Vehicle", vehicleId, target.vehicleNumber, details);
+  await dbAddSaitmAudit(session.user.name || session.user.id, "DELETE", "Vehicle", vehicleId, target.vehicleNumber, details);
 
   return NextResponse.json({
     success: true,

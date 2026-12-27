@@ -3,21 +3,24 @@ import { z } from "zod";
 import { requireRole } from "@/lib/apiAuth";
 import { getAllDrivers } from "@/lib/repository";
 import {
-  addSaitmAudit,
-  grantDriverPermission,
-  listDriverPermissions,
-  revokeDriverPermission,
-} from "@/lib/saitmStore";
+  dbAddSaitmAudit,
+  dbGrantDriverPermission,
+  dbListDriverPermissions,
+  dbRevokeDriverPermission,
+} from "@/lib/supabaseSaitmStore";
 
 export async function GET() {
   const session = await requireRole(["incharge"]);
   if (session instanceof NextResponse) return session;
 
-  const drivers = await getAllDrivers();
+  const [drivers, rawPerms] = await Promise.all([
+    getAllDrivers(),
+    dbListDriverPermissions(session.user.route),
+  ]);
   const routeDrivers = drivers.filter((d) => d.route === session.user.route);
   const driverMap = new Map(routeDrivers.map((d) => [d.driverId, d]));
 
-  const permissions = listDriverPermissions(session.user.route).map((p) => ({
+  const permissions = rawPerms.map((p) => ({
     ...p,
     driverName: driverMap.get(p.driverId)?.name || p.driverId,
   }));
@@ -57,7 +60,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "At least one date is required for specified_days permission." }, { status: 400 });
   }
 
-  const perm = grantDriverPermission({
+  const perm = await dbGrantDriverPermission({
     driverId: driver.driverId,
     route: session.user.route,
     permissionType: parsed.data.permissionType,
@@ -67,7 +70,7 @@ export async function POST(req: Request) {
     notes: parsed.data.notes,
   });
 
-  addSaitmAudit(
+  await dbAddSaitmAudit(
     session.user.name || session.user.id,
     "GRANT_DRIVER_PERMISSION",
     "DriverPermission",
@@ -79,9 +82,7 @@ export async function POST(req: Request) {
   return NextResponse.json({ success: true, permission: perm });
 }
 
-const revokeSchema = z.object({
-  permissionId: z.string().min(1),
-});
+const revokeSchema = z.object({ permissionId: z.string().min(1) });
 
 export async function DELETE(req: Request) {
   const session = await requireRole(["incharge"]);
@@ -91,10 +92,10 @@ export async function DELETE(req: Request) {
   const parsed = revokeSchema.safeParse(body);
   if (!parsed.success) return NextResponse.json({ error: "Invalid request." }, { status: 400 });
 
-  const ok = revokeDriverPermission(parsed.data.permissionId, session.user.name || session.user.id);
+  const ok = await dbRevokeDriverPermission(parsed.data.permissionId, session.user.name || session.user.id);
   if (!ok) return NextResponse.json({ error: "Permission not found." }, { status: 404 });
 
-  addSaitmAudit(
+  await dbAddSaitmAudit(
     session.user.name || session.user.id,
     "REVOKE_DRIVER_PERMISSION",
     "DriverPermission",

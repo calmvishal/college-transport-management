@@ -2,7 +2,12 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireRole } from "@/lib/apiAuth";
 import { getAllStudents } from "@/lib/repository";
-import { addSaitmAudit, assignCoordinator, listCoordinators, revokeCoordinator } from "@/lib/saitmStore";
+import {
+  dbAddSaitmAudit,
+  dbAssignCoordinator,
+  dbListCoordinators,
+  dbRevokeCoordinator,
+} from "@/lib/supabaseSaitmStore";
 
 export async function GET() {
   const session = await requireRole(["incharge"]);
@@ -10,7 +15,7 @@ export async function GET() {
 
   const [students, assignments] = await Promise.all([
     getAllStudents(),
-    Promise.resolve(listCoordinators(session.user.route)),
+    dbListCoordinators(session.user.route),
   ]);
   const studentMap = new Map(students.map((s) => [s.studentId, s]));
 
@@ -26,9 +31,7 @@ export async function GET() {
   });
 }
 
-const createSchema = z.object({
-  studentId: z.string().min(1),
-});
+const createSchema = z.object({ studentId: z.string().min(1) });
 
 export async function POST(req: Request) {
   const session = await requireRole(["incharge"]);
@@ -42,8 +45,12 @@ export async function POST(req: Request) {
   const student = students.find((s) => s.studentId === parsed.data.studentId && s.route === session.user.route);
   if (!student) return NextResponse.json({ error: "Student not found on your route." }, { status: 404 });
 
-  const assignment = assignCoordinator(student.studentId, session.user.route, session.user.name || session.user.id);
-  addSaitmAudit(
+  const assignment = await dbAssignCoordinator(
+    student.studentId,
+    session.user.route,
+    session.user.name || session.user.id
+  );
+  await dbAddSaitmAudit(
     session.user.name || session.user.id,
     "ASSIGN_COORDINATOR",
     "Coordinator",
@@ -54,9 +61,7 @@ export async function POST(req: Request) {
   return NextResponse.json({ success: true, assignment });
 }
 
-const deleteSchema = z.object({
-  assignmentId: z.string().min(1),
-});
+const deleteSchema = z.object({ assignmentId: z.string().min(1) });
 
 export async function DELETE(req: Request) {
   const session = await requireRole(["incharge"]);
@@ -66,9 +71,9 @@ export async function DELETE(req: Request) {
   const parsed = deleteSchema.safeParse(body);
   if (!parsed.success) return NextResponse.json({ error: "Invalid request." }, { status: 400 });
 
-  const ok = revokeCoordinator(parsed.data.assignmentId);
+  const ok = await dbRevokeCoordinator(parsed.data.assignmentId);
   if (!ok) return NextResponse.json({ error: "Assignment not found." }, { status: 404 });
 
-  addSaitmAudit(session.user.name || session.user.id, "REVOKE_COORDINATOR", "Coordinator", parsed.data.assignmentId);
+  await dbAddSaitmAudit(session.user.name || session.user.id, "REVOKE_COORDINATOR", "Coordinator", parsed.data.assignmentId);
   return NextResponse.json({ success: true });
 }

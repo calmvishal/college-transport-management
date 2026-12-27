@@ -1,16 +1,14 @@
 import "server-only";
 import { getAllDrivers } from "./repository";
-import { getCoordinatorRoutesForStudent, listDriverPermissions } from "./saitmStore";
+import { dbGetCoordinatorRoutesForStudent, dbListDriverPermissions } from "./supabaseSaitmStore";
 
-/**
- * Server-side authorization helpers for:
- *  - Student Coordinator route-scoped access
- *  - Driver Attendance Permissions (permanent / single_day / specified_days)
- */
-
-export function canStudentCoordinateRoute(studentId: string, routeCode: string): boolean {
+export async function canStudentCoordinateRoute(
+  studentId: string,
+  routeCode: string
+): Promise<boolean> {
   if (!studentId || !routeCode) return false;
-  return getCoordinatorRoutesForStudent(studentId).includes(routeCode);
+  const routes = await dbGetCoordinatorRoutesForStudent(studentId);
+  return routes.includes(routeCode);
 }
 
 export async function canDriverMarkAttendance(params: {
@@ -23,18 +21,15 @@ export async function canDriverMarkAttendance(params: {
 
   const drivers = await getAllDrivers();
   const matchedDriver = drivers.find(
-    (d) =>
-      d.driverId === driverIdOrUserId ||
-      (vehicleId && d.vehicleId === vehicleId)
+    (d) => d.driverId === driverIdOrUserId || (vehicleId && d.vehicleId === vehicleId)
   );
 
   if (!matchedDriver || matchedDriver.status !== "Active") {
     return { allowed: false, reason: "Driver record not active." };
   }
 
-  const perms = listDriverPermissions(routeCode).filter(
-    (p) => p.active && p.driverId === matchedDriver.driverId
-  );
+  const allPerms = await dbListDriverPermissions(routeCode);
+  const perms = allPerms.filter((p) => p.active && p.driverId === matchedDriver.driverId);
 
   for (const p of perms) {
     if (p.permissionType === "permanent") {

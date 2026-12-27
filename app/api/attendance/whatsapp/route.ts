@@ -9,11 +9,11 @@ import {
   getVehicleStatusForDate,
 } from "@/lib/repository";
 import {
-  getAllStudentMeta,
-  listAttendanceNotesForDate,
-  listRoutes,
-  listStops,
-} from "@/lib/saitmStore";
+  dbGetAllStudentMeta,
+  dbListAttendanceNotesForDate,
+  dbListRoutes,
+  dbListStops,
+} from "@/lib/supabaseSaitmStore";
 import {
   buildStudentDailyViews,
   buildVehicleSentMap,
@@ -21,9 +21,6 @@ import {
 } from "@/lib/transportLogic";
 import { buildWhatsAppAttendanceMessage } from "@/lib/whatsapp";
 
-/** GET /api/attendance/whatsapp?date=yyyy-MM-dd&routeCode=Route+15
- * Generates the exact SAITM WhatsApp attendance share message strictly from
- * persisted database records ordered by route stop sequence. */
 export async function GET(req: Request) {
   const session = await requireSession();
   if (session instanceof NextResponse) return session;
@@ -38,16 +35,21 @@ export async function GET(req: Request) {
   const allowed =
     (session.user.role === "incharge" && session.user.route === routeCode) ||
     (session.user.role === "driver" && session.user.route === routeCode) ||
-    (session.user.role === "student" && canStudentCoordinateRoute(session.user.studentId, routeCode));
+    (session.user.role === "student" && (await canStudentCoordinateRoute(session.user.studentId, routeCode)));
   if (!allowed) return NextResponse.json({ error: "Forbidden." }, { status: 403 });
 
-  const [students, bookings, dailyOps, vehicleStatuses, attendance] = await Promise.all([
-    getAllStudents(),
-    getBookingsForDate(date),
-    getDailyOperationsForDate(date),
-    getVehicleStatusForDate(date),
-    getAttendanceForDate(date),
-  ]);
+  const [students, bookings, dailyOps, vehicleStatuses, attendance, notes, stops, routes, meta] =
+    await Promise.all([
+      getAllStudents(),
+      getBookingsForDate(date),
+      getDailyOperationsForDate(date),
+      getVehicleStatusForDate(date),
+      getAttendanceForDate(date),
+      dbListAttendanceNotesForDate(date, routeCode),
+      dbListStops(routeCode),
+      dbListRoutes(),
+      dbGetAllStudentMeta(),
+    ]);
 
   const routeStudents = students.filter((s) => s.route === routeCode);
   const vehicleSentMap = buildVehicleSentMap(vehicleStatuses);
@@ -60,15 +62,13 @@ export async function GET(req: Request) {
     attendance,
   });
 
-  const notes = listAttendanceNotesForDate(date, routeCode);
   const notesByStudent = new Map(notes.map((n) => [n.studentId, n]));
-  const stops = listStops(routeCode);
-  const routeObj = listRoutes().find((r) => r.routeCode === routeCode);
+  const routeObj = routes.find((r) => r.routeCode === routeCode);
 
   const orderedViews = enrichAndSortByStopSequence({
     views: baseViews,
     stops,
-    studentMeta: getAllStudentMeta(),
+    studentMeta: meta,
     notes,
   });
 

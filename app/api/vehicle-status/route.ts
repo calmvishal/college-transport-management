@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireRole } from "@/lib/apiAuth";
 import { getAllVehicles, setVehicleDailyStatus } from "@/lib/repository";
-import { addSaitmAudit } from "@/lib/saitmStore";
+import { dbAddSaitmAudit } from "@/lib/supabaseSaitmStore";
 
 const statusSchema = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -44,7 +44,7 @@ export async function POST(req: Request) {
     updatedBy: session.user.name || session.user.id,
     updatedAt: new Date().toISOString(),
   });
-  addSaitmAudit(
+  await dbAddSaitmAudit(
     session.user.name || session.user.id,
     "UPDATE",
     "VehicleStatus",

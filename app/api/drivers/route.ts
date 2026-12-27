@@ -3,7 +3,7 @@ import { v4 as uuid } from "uuid";
 import { z } from "zod";
 import { requireRole } from "@/lib/apiAuth";
 import { createDriver, getAllDrivers, recordAudit, updateDriver } from "@/lib/repository";
-import { addSaitmAudit } from "@/lib/saitmStore";
+import { dbAddSaitmAudit } from "@/lib/supabaseSaitmStore";
 
 export async function GET() {
   const session = await requireRole(["incharge"]);
@@ -40,7 +40,7 @@ export async function POST(req: Request) {
     "",
     JSON.stringify({ ...parsed.data, route: session.user.route })
   );
-  addSaitmAudit(session.user.name || session.user.id, "CREATE", "Driver", driverId, "", parsed.data.name);
+  await dbAddSaitmAudit(session.user.name || session.user.id, "CREATE", "Driver", driverId, "", parsed.data.name);
 
   return NextResponse.json({ success: true, driverId });
 }
@@ -78,7 +78,7 @@ export async function PATCH(req: Request) {
   }
 
   await recordAudit(session.user.name || session.user.id, "UPDATE", "Driver", driverId, "", JSON.stringify(patch));
-  addSaitmAudit(session.user.name || session.user.id, "UPDATE", "Driver", driverId, "", JSON.stringify(patch));
+  await dbAddSaitmAudit(session.user.name || session.user.id, "UPDATE", "Driver", driverId, "", JSON.stringify(patch));
 
   return NextResponse.json({ success: true });
 }

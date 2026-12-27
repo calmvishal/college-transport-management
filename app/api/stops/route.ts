@@ -2,25 +2,27 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireRole, requireSession } from "@/lib/apiAuth";
 import {
-  addSaitmAudit,
-  countStudentsAssignedToStop,
-  createStop,
-  deleteStop,
-  listStops,
-  updateStop,
-} from "@/lib/saitmStore";
+  dbAddSaitmAudit,
+  dbCountStudentsAssignedToStop,
+  dbCreateStop,
+  dbDeleteStop,
+  dbListStops,
+  dbUpdateStop,
+} from "@/lib/supabaseSaitmStore";
 
-/** GET /api/stops?routeCode=Route+15 */
 export async function GET(req: Request) {
   const session = await requireSession();
   if (session instanceof NextResponse) return session;
 
   const { searchParams } = new URL(req.url);
   const routeCode = searchParams.get("routeCode") || session.user.route;
-  const stops = listStops(routeCode).map((st) => ({
-    ...st,
-    assignedStudentCount: countStudentsAssignedToStop(st.stopId),
-  }));
+  const rawStops = await dbListStops(routeCode);
+  const stops = await Promise.all(
+    rawStops.map(async (st) => ({
+      ...st,
+      assignedStudentCount: await dbCountStudentsAssignedToStop(st.stopId),
+    }))
+  );
 
   return NextResponse.json({ routeCode, stops });
 }
@@ -43,8 +45,8 @@ export async function POST(req: Request) {
   }
 
   const routeCode = parsed.data.routeCode || session.user.route;
-  const stop = createStop({ ...parsed.data, routeCode });
-  addSaitmAudit(
+  const stop = await dbCreateStop({ ...parsed.data, routeCode });
+  await dbAddSaitmAudit(
     session.user.name || session.user.id,
     "CREATE",
     "RouteStop",
@@ -73,10 +75,10 @@ export async function PATCH(req: Request) {
   }
 
   const { stopId, ...patch } = parsed.data;
-  const updated = updateStop(stopId, patch);
+  const updated = await dbUpdateStop(stopId, patch);
   if (!updated) return NextResponse.json({ error: "Stop not found." }, { status: 404 });
 
-  addSaitmAudit(session.user.name || session.user.id, "UPDATE", "RouteStop", stopId, "", JSON.stringify(patch));
+  await dbAddSaitmAudit(session.user.name || session.user.id, "UPDATE", "RouteStop", stopId, "", JSON.stringify(patch));
   return NextResponse.json({ success: true, stop: updated });
 }
 
@@ -95,7 +97,7 @@ export async function DELETE(req: Request) {
     return NextResponse.json({ error: "Invalid delete payload.", details: parsed.error.flatten() }, { status: 400 });
   }
 
-  const assignedCount = countStudentsAssignedToStop(parsed.data.stopId);
+  const assignedCount = await dbCountStudentsAssignedToStop(parsed.data.stopId);
   if (assignedCount > 0 && parsed.data.reassignToStopId === undefined) {
     return NextResponse.json(
       {
@@ -106,10 +108,10 @@ export async function DELETE(req: Request) {
     );
   }
 
-  const ok = deleteStop(parsed.data.stopId, parsed.data.reassignToStopId);
+  const ok = await dbDeleteStop(parsed.data.stopId, parsed.data.reassignToStopId);
   if (!ok) return NextResponse.json({ error: "Stop not found." }, { status: 404 });
 
-  addSaitmAudit(
+  await dbAddSaitmAudit(
     session.user.name || session.user.id,
     "DELETE",
     "RouteStop",
