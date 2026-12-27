@@ -72,6 +72,101 @@ export default function StudentsPage() {
   });
   const [saving, setSaving] = useState(false);
 
+  // Full Edit Student modal state
+  const [editingStudent, setEditingStudent] = useState<Student | null>(null);
+  const [editForm, setEditForm] = useState({
+    name: "",
+    classCourse: "",
+    contact: "",
+    defaultVehicleId: "",
+    pickupStopId: "",
+    isRegularHosteler: false,
+    status: "Active" as "Active" | "Inactive",
+    email: "",
+    passwordMode: "keep" as "keep" | "default" | "custom",
+    newPassword: "",
+    showPassword: false,
+    forcePasswordChange: false,
+  });
+  const [editSaving, setEditSaving] = useState(false);
+
+  function openEditModal(s: Student) {
+    setEditingStudent(s);
+    setEditForm({
+      name: s.name,
+      classCourse: s.classCourse || "",
+      contact: s.contact || "",
+      defaultVehicleId: s.defaultVehicleId || "",
+      pickupStopId: s.pickupStopId || "",
+      isRegularHosteler: Boolean(s.isRegularHosteler),
+      status: s.status,
+      email: s.email || "",
+      passwordMode: "keep",
+      newPassword: "",
+      showPassword: false,
+      forcePasswordChange: false,
+    });
+  }
+
+  async function saveEditedStudent(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingStudent) return;
+    if (editForm.passwordMode === "custom" && editForm.newPassword.trim().length < 6) {
+      showToast("New password must be at least 6 characters.", "error");
+      return;
+    }
+    if (
+      editForm.passwordMode !== "keep" &&
+      !editForm.email.trim() &&
+      !editingStudent.email
+    ) {
+      showToast("Please enter a login email before setting a password.", "error");
+      return;
+    }
+
+    setEditSaving(true);
+    try {
+      const res = await fetch("/api/students", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          studentId: editingStudent.studentId,
+          name: editForm.name.trim(),
+          classCourse: editForm.classCourse,
+          contact: editForm.contact.trim(),
+          defaultVehicleId: editForm.defaultVehicleId,
+          pickupStopId: editForm.pickupStopId,
+          isRegularHosteler: editForm.isRegularHosteler,
+          status: editForm.status,
+          email: editForm.email.trim(),
+          useDefaultPassword: editForm.passwordMode === "default",
+          newPassword: editForm.passwordMode === "custom" ? editForm.newPassword.trim() : "",
+          forcePasswordChange:
+            editForm.passwordMode !== "keep" ? editForm.forcePasswordChange : undefined,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok) {
+        showToast(
+          json.loginCreated
+            ? `Updated ${editForm.name.trim()} & created login account.`
+            : json.passwordUpdated
+            ? `Updated ${editForm.name.trim()} & password.`
+            : `Updated ${editForm.name.trim()}.`,
+          "success"
+        );
+        setEditingStudent(null);
+        await load();
+      } else {
+        showToast(json.error || "Failed to update student.", "error");
+      }
+    } catch {
+      showToast("Network error while saving student details.", "error");
+    } finally {
+      setEditSaving(false);
+    }
+  }
+
   const load = useCallback(async () => {
     setLoading(true);
     const [sRes, vRes, stRes, cRes] = await Promise.all([
@@ -585,17 +680,26 @@ export default function StudentsPage() {
                         <StatusBadge status={curStatus} />
                       </td>
                       <td>
-                        <button
-                          type="button"
-                          className="text-xs font-semibold text-brand-600 underline"
-                          onClick={() =>
-                            updateDraft(s, {
-                              status: curStatus === "Active" ? "Inactive" : "Active",
-                            })
-                          }
-                        >
-                          {curStatus === "Active" ? "Deactivate" : "Activate"}
-                        </button>
+                        <div className="flex items-center gap-2.5 whitespace-nowrap">
+                          <button
+                            type="button"
+                            className="text-xs font-semibold text-brand-700 underline"
+                            onClick={() => openEditModal(s)}
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            className="text-xs font-semibold text-slate-600 underline"
+                            onClick={() =>
+                              updateDraft(s, {
+                                status: curStatus === "Active" ? "Inactive" : "Active",
+                              })
+                            }
+                          >
+                            {curStatus === "Active" ? "Deactivate" : "Activate"}
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -611,6 +715,289 @@ export default function StudentsPage() {
           onSave={saveAllChanges}
           onDiscard={() => setDrafts({})}
         />
+
+        {/* Full Edit Student Modal */}
+        {editingStudent && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+            <form
+              onSubmit={saveEditedStudent}
+              className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-5 shadow-xl"
+            >
+              <div className="flex items-start justify-between gap-2 border-b border-stone-200 pb-3">
+                <div>
+                  <h2 className="text-base font-bold text-brand-800">
+                    Edit Student — {editingStudent.name}
+                  </h2>
+                  <p className="text-[11px] text-slate-500">
+                    {editingStudent.studentId} · Changes apply only when you click Save Changes.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEditingStudent(null)}
+                  className="rounded-lg px-2 py-1 text-sm font-semibold text-slate-500 hover:bg-stone-100"
+                >
+                  ×
+                </button>
+              </div>
+
+              <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-600">
+                    Full Name *
+                  </label>
+                  <input
+                    required
+                    className="input-field"
+                    value={editForm.name}
+                    onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-600">
+                    Course *
+                  </label>
+                  <select
+                    required
+                    className="input-field"
+                    value={editForm.classCourse}
+                    onChange={(e) => setEditForm({ ...editForm, classCourse: e.target.value })}
+                  >
+                    <option value="">Select course…</option>
+                    {editForm.classCourse &&
+                      !courses.some((c) => c.name === editForm.classCourse) && (
+                        <option value={editForm.classCourse}>
+                          {editForm.classCourse} (current)
+                        </option>
+                      )}
+                    {courses.map((c) => (
+                      <option key={c.id} value={c.name}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-600">
+                    Contact Phone
+                  </label>
+                  <input
+                    className="input-field"
+                    placeholder="9998887777"
+                    value={editForm.contact}
+                    onChange={(e) => setEditForm({ ...editForm, contact: e.target.value })}
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-600">
+                    Status
+                  </label>
+                  <select
+                    className="input-field"
+                    value={editForm.status}
+                    onChange={(e) =>
+                      setEditForm({
+                        ...editForm,
+                        status: e.target.value as "Active" | "Inactive",
+                      })
+                    }
+                  >
+                    <option value="Active">Active</option>
+                    <option value="Inactive">Inactive</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-600">
+                    Default Vehicle
+                  </label>
+                  <select
+                    className="input-field"
+                    value={editForm.defaultVehicleId}
+                    onChange={(e) =>
+                      setEditForm({ ...editForm, defaultVehicleId: e.target.value })
+                    }
+                  >
+                    <option value="">Unassigned</option>
+                    {vehicles.map((v) => (
+                      <option key={v.vehicleId} value={v.vehicleId}>
+                        {v.vehicleNumber}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-600">
+                    Pickup Stop
+                  </label>
+                  <select
+                    className="input-field"
+                    value={editForm.pickupStopId}
+                    onChange={(e) =>
+                      setEditForm({ ...editForm, pickupStopId: e.target.value })
+                    }
+                  >
+                    <option value="">Unassigned</option>
+                    {stops.map((st) => (
+                      <option key={st.stopId} value={st.stopId}>
+                        {st.sequenceNumber}. {st.stopName} ({st.expectedPickupTime})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <label className="flex items-center gap-2 text-sm text-slate-700 sm:col-span-2">
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 accent-brand-500"
+                    checked={editForm.isRegularHosteler}
+                    onChange={(e) =>
+                      setEditForm({ ...editForm, isRegularHosteler: e.target.checked })
+                    }
+                  />
+                  Regular Hosteler
+                </label>
+              </div>
+
+              {/* Login Account Section */}
+              <div className="mt-4 space-y-3 rounded-xl border border-stone-200 bg-stone-50 p-3.5">
+                <h3 className="text-xs font-bold uppercase tracking-wide text-brand-800">
+                  Login Account & Password
+                </h3>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-600">
+                    Login Email{" "}
+                    {!editingStudent.email && (
+                      <span className="text-[11px] font-normal text-amber-700">
+                        (no login account yet — enter email to create one)
+                      </span>
+                    )}
+                  </label>
+                  <input
+                    type="email"
+                    className="input-field bg-white"
+                    placeholder="student@saitm.ac.in"
+                    value={editForm.email}
+                    onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
+                  />
+                </div>
+
+                <div className="space-y-1.5 text-xs text-slate-700">
+                  <div className="font-medium text-slate-600">Password</div>
+                  <div className="flex flex-wrap gap-3">
+                    <label className="flex cursor-pointer items-center gap-1.5">
+                      <input
+                        type="radio"
+                        name="passwordMode"
+                        className="accent-brand-600"
+                        checked={editForm.passwordMode === "keep"}
+                        onChange={() =>
+                          setEditForm({ ...editForm, passwordMode: "keep", newPassword: "" })
+                        }
+                      />
+                      Keep unchanged
+                    </label>
+                    <label className="flex cursor-pointer items-center gap-1.5">
+                      <input
+                        type="radio"
+                        name="passwordMode"
+                        className="accent-brand-600"
+                        checked={editForm.passwordMode === "default"}
+                        onChange={() =>
+                          setEditForm({ ...editForm, passwordMode: "default", newPassword: "" })
+                        }
+                      />
+                      Reset to <code className="rounded bg-brand-50 px-1 text-brand-700">student123</code>
+                    </label>
+                    <label className="flex cursor-pointer items-center gap-1.5">
+                      <input
+                        type="radio"
+                        name="passwordMode"
+                        className="accent-brand-600"
+                        checked={editForm.passwordMode === "custom"}
+                        onChange={() =>
+                          setEditForm({ ...editForm, passwordMode: "custom" })
+                        }
+                      />
+                      Set new password
+                    </label>
+                  </div>
+                </div>
+
+                {editForm.passwordMode === "custom" && (
+                  <div className="relative">
+                    <input
+                      type={editForm.showPassword ? "text" : "password"}
+                      minLength={6}
+                      required
+                      placeholder="Enter new password (min 6 chars)"
+                      className="input-field bg-white pr-10"
+                      value={editForm.newPassword}
+                      onChange={(e) =>
+                        setEditForm({ ...editForm, newPassword: e.target.value })
+                      }
+                    />
+                    <button
+                      type="button"
+                      aria-label={editForm.showPassword ? "Hide password" : "Show password"}
+                      onClick={() =>
+                        setEditForm({ ...editForm, showPassword: !editForm.showPassword })
+                      }
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-brand-700"
+                    >
+                      {editForm.showPassword ? (
+                        <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M3 3l18 18M10.6 10.6a2 2 0 002.8 2.8M9.88 4.24A9.77 9.77 0 0112 4c5 0 9.27 3.11 11 8a11.7 11.7 0 01-2.16 3.19M6.61 6.61A11.76 11.76 0 001 12c1.73 4.89 6 8 11 8a9.8 9.8 0 005.39-1.61" />
+                        </svg>
+                      ) : (
+                        <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                          <circle cx="12" cy="12" r="3" />
+                        </svg>
+                      )}
+                    </button>
+                  </div>
+                )}
+
+                {editForm.passwordMode !== "keep" && (
+                  <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-700">
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4 accent-brand-500"
+                      checked={editForm.forcePasswordChange}
+                      onChange={(e) =>
+                        setEditForm({ ...editForm, forcePasswordChange: e.target.checked })
+                      }
+                    />
+                    Force password change on next login
+                  </label>
+                )}
+              </div>
+
+              <div className="mt-5 flex flex-wrap justify-end gap-2">
+                <button
+                  type="button"
+                  className="btn-secondary text-xs"
+                  disabled={editSaving}
+                  onClick={() => setEditingStudent(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="btn-primary text-xs"
+                  disabled={editSaving}
+                >
+                  {editSaving ? "Saving…" : "Save Changes"}
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
       </main>
     </div>
   );

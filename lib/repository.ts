@@ -65,6 +65,26 @@ export async function createUser(user: Omit<UserRecord, "forcePasswordChange">):
   ]);
 }
 
+export async function updateUserByStudentId(
+  studentId: string,
+  patch: {
+    name?: string;
+    authId?: string;
+    passwordHash?: string;
+    status?: "Active" | "Inactive";
+    forcePasswordChange?: boolean;
+  }
+): Promise<boolean> {
+  if (isSupabaseEnabled()) return sbRepo.sbUpdateUserByStudentId(studentId, patch);
+  const sheetPatch: Record<string, string> = {};
+  if (patch.name !== undefined) sheetPatch["Name"] = patch.name;
+  if (patch.authId !== undefined) sheetPatch["Auth ID"] = patch.authId.toLowerCase();
+  if (patch.passwordHash !== undefined) sheetPatch["Password Hash"] = patch.passwordHash;
+  if (patch.status !== undefined) sheetPatch["Status"] = patch.status;
+  if (Object.keys(sheetPatch).length === 0) return false;
+  return updateRowByKey(SHEET.Users, "Student ID", studentId, sheetPatch);
+}
+
 // ============================================================================
 // STUDENTS
 // ============================================================================

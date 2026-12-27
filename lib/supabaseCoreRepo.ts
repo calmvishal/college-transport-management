@@ -112,6 +112,35 @@ export async function sbCreateUser(user: Omit<UserRecord, "forcePasswordChange">
   if (error) throw error;
 }
 
+export async function sbUpdateUserByStudentId(
+  studentId: string,
+  patch: {
+    name?: string;
+    authId?: string;
+    passwordHash?: string;
+    status?: "Active" | "Inactive";
+    forcePasswordChange?: boolean;
+  }
+): Promise<boolean> {
+  const sb = getSupabaseAdmin();
+  const dbPatch: Record<string, any> = { updated_at: new Date().toISOString() };
+  if (patch.name !== undefined) dbPatch.name = patch.name;
+  if (patch.authId !== undefined) dbPatch.auth_id = patch.authId.toLowerCase();
+  if (patch.passwordHash !== undefined) dbPatch.password_hash = patch.passwordHash;
+  if (patch.status !== undefined) dbPatch.status = patch.status;
+  if (patch.forcePasswordChange !== undefined) {
+    dbPatch.force_password_change = patch.forcePasswordChange;
+  }
+
+  const { error, count } = await sb
+    .from("profiles")
+    .update(dbPatch, { count: "exact" })
+    .eq("student_code", studentId)
+    .eq("role", "student");
+  if (error) throw error;
+  return (count || 0) > 0;
+}
+
 // ============================================================================
 // STUDENTS
 // ============================================================================
@@ -805,7 +834,7 @@ export async function sbRemoveNonWorkingDay(date: string): Promise<boolean> {
   return (count || 0) > 0;
 }
 
-/** Date-scoped daily dashboard bundle — avoids scanning historical months! */
+/** Date-scoped daily dashboard bundle â€” avoids scanning historical months! */
 export async function sbGetDailyDashboardBundle(date?: string) {
   const [vehicles, students, bookings, dailyOps, vehicleStatuses, attendance] = await Promise.all([
     sbGetAllVehicles(),
