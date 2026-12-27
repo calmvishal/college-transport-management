@@ -40,12 +40,22 @@ interface Stop {
   expectedPickupTime: string;
 }
 
+interface CourseItem {
+  id: string;
+  name: string;
+}
+
 export default function StudentsPage() {
   const { showToast } = useToast();
   const [students, setStudents] = useState<Student[]>([]);
   const [drafts, setDrafts] = useState<Record<string, StudentDraft>>({});
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [stops, setStops] = useState<Stop[]>([]);
+  const [courses, setCourses] = useState<CourseItem[]>([]);
+  const [coursesNeedMigration, setCoursesNeedMigration] = useState(false);
+  const [showCourses, setShowCourses] = useState(false);
+  const [newCourseName, setNewCourseName] = useState("");
+  const [courseBusy, setCourseBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [showAdd, setShowAdd] = useState(false);
@@ -64,17 +74,76 @@ export default function StudentsPage() {
 
   const load = useCallback(async () => {
     setLoading(true);
-    const [sRes, vRes, stRes] = await Promise.all([
+    const [sRes, vRes, stRes, cRes] = await Promise.all([
       fetch("/api/students"),
       fetch("/api/vehicles"),
       fetch("/api/stops"),
+      fetch("/api/courses"),
     ]);
     if (sRes.ok) setStudents((await sRes.json()).students);
     if (vRes.ok) setVehicles((await vRes.json()).vehicles);
     if (stRes.ok) setStops((await stRes.json()).stops || []);
+    if (cRes.ok) {
+      const cJson = await cRes.json();
+      setCourses(cJson.courses || []);
+      setCoursesNeedMigration(Boolean(cJson.needsMigration));
+    }
     setDrafts({});
     setLoading(false);
   }, []);
+
+  async function handleAddCourse(e: React.FormEvent) {
+    e.preventDefault();
+    const clean = newCourseName.trim();
+    if (!clean) return;
+    setCourseBusy(true);
+    try {
+      const res = await fetch("/api/courses", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: clean }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.course) {
+        setCourses((prev) =>
+          [...prev, json.course].sort((a, b) => a.name.localeCompare(b.name))
+        );
+        setNewCourseName("");
+        showToast(`Added course "${json.course.name}".`, "success");
+      } else {
+        showToast(json.error || "Failed to add course.", "error");
+      }
+    } catch {
+      showToast("Network error while adding course.", "error");
+    } finally {
+      setCourseBusy(false);
+    }
+  }
+
+  async function handleDeleteCourse(course: CourseItem) {
+    setCourseBusy(true);
+    try {
+      const res = await fetch("/api/courses", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: course.id }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setCourses((prev) => prev.filter((c) => c.id !== course.id));
+        if (form.classCourse === course.name) {
+          setForm((f) => ({ ...f, classCourse: "" }));
+        }
+        showToast(`Removed course "${course.name}".`, "success");
+      } else {
+        showToast(json.error || "Failed to delete course.", "error");
+      }
+    } catch {
+      showToast("Network error while deleting course.", "error");
+    } finally {
+      setCourseBusy(false);
+    }
+  }
 
   useEffect(() => {
     load();
@@ -185,10 +254,81 @@ export default function StudentsPage() {
               Changes to vehicle, pickup stop, hosteler flag, or status are saved only when you click <strong>Save Changes</strong>.
             </p>
           </div>
-          <button className="btn-primary" onClick={() => setShowAdd((s) => !s)}>
-            {showAdd ? "Cancel" : "+ Add Student"}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => setShowCourses((v) => !v)}
+            >
+              {showCourses ? "Hide Courses" : "Manage Courses"}
+            </button>
+            <button className="btn-primary" onClick={() => setShowAdd((s) => !s)}>
+              {showAdd ? "Cancel" : "+ Add Student"}
+            </button>
+          </div>
         </div>
+
+        {showCourses && (
+          <div className="card mt-4 space-y-3 border-l-4 border-l-accent-500">
+            <div>
+              <h2 className="text-sm font-bold text-brand-800">
+                Configure Course Dropdown Options
+              </h2>
+              <p className="text-xs text-slate-500">
+                These courses appear in the dropdown when adding a new student.
+              </p>
+            </div>
+            {coursesNeedMigration && (
+              <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                Database table <code>courses</code> is not created yet. Run{" "}
+                <code>supabase/migrations/006_courses.sql</code> in the Supabase SQL Editor to
+                save custom courses on live Supabase.
+              </div>
+            )}
+            <form onSubmit={handleAddCourse} className="flex flex-col gap-2 sm:flex-row">
+              <input
+                type="text"
+                required
+                maxLength={80}
+                placeholder="e.g. B.Tech CSE 2nd Yr or Diploma Mechanical"
+                className="input-field flex-1"
+                value={newCourseName}
+                onChange={(e) => setNewCourseName(e.target.value)}
+              />
+              <button
+                type="submit"
+                disabled={courseBusy}
+                className="btn-primary whitespace-nowrap text-xs"
+              >
+                {courseBusy ? "Saving…" : "+ Add Course"}
+              </button>
+            </form>
+            <div className="flex flex-wrap gap-2">
+              {courses.map((c) => (
+                <span
+                  key={c.id}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-stone-200 bg-stone-50 px-3 py-1 text-xs font-medium text-slate-800"
+                >
+                  {c.name}
+                  <button
+                    type="button"
+                    aria-label={`Remove ${c.name}`}
+                    disabled={courseBusy}
+                    onClick={() => handleDeleteCourse(c)}
+                    className="ml-0.5 text-red-600 hover:text-red-800 disabled:opacity-40"
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+              {courses.length === 0 && (
+                <span className="text-xs text-slate-400">
+                  No courses configured yet. Add one above.
+                </span>
+              )}
+            </div>
+          </div>
+        )}
 
         {showAdd && (
           <form onSubmit={addStudent} className="card mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -203,14 +343,29 @@ export default function StudentsPage() {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">Class / Course *</label>
-              <input
+              <div className="mb-1 flex items-center justify-between">
+                <label className="block text-xs font-medium text-slate-600">Course *</label>
+                <button
+                  type="button"
+                  onClick={() => setShowCourses(true)}
+                  className="text-[11px] font-semibold text-brand-600 hover:underline"
+                >
+                  + Configure courses
+                </button>
+              </div>
+              <select
                 required
-                placeholder="e.g. B.Tech CSE 2nd Yr"
                 className="input-field"
                 value={form.classCourse}
                 onChange={(e) => setForm({ ...form, classCourse: e.target.value })}
-              />
+              >
+                <option value="">Select course…</option>
+                {courses.map((c) => (
+                  <option key={c.id} value={c.name}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-600">

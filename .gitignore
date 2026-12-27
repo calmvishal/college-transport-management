@@ -7,5 +7,6 @@ dist-scripts
 .local-mock-db.json
 .saitm-local-state.json
 .saitm-booking-window.json
+.saitm-courses.json
 .vercel
 *.log
