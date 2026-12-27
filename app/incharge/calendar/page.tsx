@@ -25,6 +25,22 @@ interface CalendarOverride {
   expiresAt?: string;
 }
 
+interface BookingWindowResponse {
+  config: {
+    enabled: boolean;
+    startTime: string;
+    endTime: string;
+    updatedBy: string;
+    updatedAt: string;
+    needsMigration?: boolean;
+  };
+  currentIstTime: string;
+  isOpen: boolean;
+  reason: string;
+  formattedStart: string;
+  formattedEnd: string;
+}
+
 export default function CalendarManagementPage() {
   const { showToast } = useToast();
   const [rules, setRules] = useState<CalendarRule[]>([]);
@@ -38,10 +54,20 @@ export default function CalendarManagementPage() {
   const [overrideReason, setOverrideReason] = useState("Special working day");
   const [saving, setSaving] = useState(false);
 
+  // Daily booking time window (IST) state — draft only, saved on explicit Save click
+  const [bwSaved, setBwSaved] = useState<BookingWindowResponse | null>(null);
+  const [bwEnabled, setBwEnabled] = useState(false);
+  const [bwStart, setBwStart] = useState("06:00");
+  const [bwEnd, setBwEnd] = useState("22:00");
+  const [bwSaving, setBwSaving] = useState(false);
+
   const load = useCallback(async () => {
-    const res = await fetch("/api/calendar");
-    if (res.ok) {
-      const json = await res.json();
+    const [calRes, bwRes] = await Promise.all([
+      fetch("/api/calendar"),
+      fetch("/api/booking-window"),
+    ]);
+    if (calRes.ok) {
+      const json = await calRes.json();
       const loadedRules: CalendarRule[] = json.rules || [];
       setRules(loadedRules);
       setOverrides(json.overrides || []);
@@ -55,7 +81,63 @@ export default function CalendarManagementPage() {
       setPendingDeleteRules(new Set());
       setPendingDeleteOverrides(new Set());
     }
+    if (bwRes.ok) {
+      const bw: BookingWindowResponse = await bwRes.json();
+      setBwSaved(bw);
+      setBwEnabled(Boolean(bw.config.enabled));
+      setBwStart(bw.config.startTime || "06:00");
+      setBwEnd(bw.config.endTime || "22:00");
+    }
   }, []);
+
+  const bwDirty =
+    !!bwSaved &&
+    (bwEnabled !== bwSaved.config.enabled ||
+      bwStart !== bwSaved.config.startTime ||
+      bwEnd !== bwSaved.config.endTime);
+
+  async function saveBookingWindow() {
+    setBwSaving(true);
+    try {
+      const res = await fetch("/api/booking-window", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          enabled: bwEnabled,
+          startTime: bwStart,
+          endTime: bwEnd,
+        }),
+      });
+      const json = await res.json();
+      if (res.ok) {
+        setBwSaved({
+          config: json.config,
+          currentIstTime: json.currentIstTime,
+          isOpen: json.isOpen,
+          reason: json.reason,
+          formattedStart: json.formattedStart,
+          formattedEnd: json.formattedEnd,
+        });
+        setBwEnabled(Boolean(json.config.enabled));
+        setBwStart(json.config.startTime);
+        setBwEnd(json.config.endTime);
+        showToast("Booking time window saved.", "success");
+      } else {
+        showToast(json.error || "Failed to save booking time window.", "error");
+      }
+    } catch {
+      showToast("Network error while saving booking time window.", "error");
+    } finally {
+      setBwSaving(false);
+    }
+  }
+
+  function discardBookingWindow() {
+    if (!bwSaved) return;
+    setBwEnabled(bwSaved.config.enabled);
+    setBwStart(bwSaved.config.startTime);
+    setBwEnd(bwSaved.config.endTime);
+  }
 
   useEffect(() => {
     load();
@@ -213,10 +295,128 @@ export default function CalendarManagementPage() {
       <NavBar />
       <main className="mx-auto max-w-5xl space-y-5 px-4 py-6">
         <div>
-          <h1 className="section-title">Calendar Rules & Weekly Overrides</h1>
+          <h1 className="section-title">Calendar Rules, Time Limits & Overrides</h1>
           <p className="text-xs text-slate-500">
-            Toggle recurring off days or mark items for removal — then click <strong>Save Changes</strong> to apply.
+            Configure daily booking start/cutoff times (IST), recurring off days, or single-day holidays — click <strong>Save</strong> to apply changes.
           </p>
+        </div>
+
+        {/* Daily Booking Time Window (Start & Cutoff IST) */}
+        <div className="card space-y-4 border-l-4 border-l-brand-500">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-brand-800">
+                Daily Booking Time Window (IST)
+              </h2>
+              <p className="text-xs text-slate-500">
+                Control when next-day booking opens and when it automatically stops taking bookings.
+              </p>
+            </div>
+            {bwSaved && (
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="text-slate-500">
+                  Now: <strong className="text-slate-800">{bwSaved.currentIstTime} IST</strong>
+                </span>
+                <span
+                  className={`rounded-full px-2.5 py-0.5 font-semibold ${
+                    !bwSaved.config.enabled
+                      ? "bg-stone-100 text-slate-700"
+                      : bwSaved.isOpen
+                      ? "bg-emerald-100 text-emerald-800"
+                      : "bg-red-100 text-red-800"
+                  }`}
+                >
+                  {!bwSaved.config.enabled
+                    ? "Limit Off (Always Open)"
+                    : bwSaved.isOpen
+                    ? "Open Now"
+                    : "Closed Now"}
+                </span>
+              </div>
+            )}
+          </div>
+
+          {bwSaved?.config.needsMigration && (
+            <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+              Database table <code>booking_settings</code> is not created yet. Run{" "}
+              <code>supabase/migrations/005_booking_window.sql</code> in the Supabase SQL Editor
+              to enable saving on live Supabase.
+            </div>
+          )}
+
+          <label className="flex cursor-pointer items-center gap-2.5 text-sm font-medium text-slate-800">
+            <input
+              type="checkbox"
+              className="h-4 w-4 rounded border-stone-300 text-brand-600 focus:ring-brand-500"
+              checked={bwEnabled}
+              onChange={(e) => setBwEnabled(e.target.checked)}
+            />
+            <span>Enable booking time limit (restrict when students can book tomorrow&apos;s bus)</span>
+          </label>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-600">
+                Booking Start Time (Opens at)
+              </label>
+              <input
+                type="time"
+                className="input-field w-full"
+                value={bwStart}
+                disabled={!bwEnabled}
+                onChange={(e) => setBwStart(e.target.value)}
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-600">
+                Booking Cutoff Time (Stops after)
+              </label>
+              <input
+                type="time"
+                className="input-field w-full"
+                value={bwEnd}
+                disabled={!bwEnabled}
+                onChange={(e) => setBwEnd(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <p className="text-[11px] text-slate-500">
+            Supports both same-day windows (e.g. 06:00 AM – 10:00 PM) and overnight windows
+            (e.g. 08:00 PM – 06:00 AM). All times use <strong>Asia/Kolkata (IST)</strong>.
+            {bwSaved?.config.updatedAt && (
+              <>
+                {" "}
+                Last updated by <strong>{bwSaved.config.updatedBy || "system"}</strong>.
+              </>
+            )}
+          </p>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className="btn-primary text-xs"
+              disabled={!bwDirty || bwSaving}
+              onClick={saveBookingWindow}
+            >
+              {bwSaving ? "Saving…" : "Save Time Window"}
+            </button>
+            {bwDirty && (
+              <button
+                type="button"
+                className="btn-secondary text-xs"
+                disabled={bwSaving}
+                onClick={discardBookingWindow}
+              >
+                Discard
+              </button>
+            )}
+            {bwDirty && (
+              <span className="text-xs font-medium text-amber-700">
+                Unsaved time window changes
+              </span>
+            )}
+          </div>
         </div>
 
         <div className="card space-y-3">

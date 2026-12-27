@@ -4,21 +4,22 @@ import { z } from "zod";
 import { requireRole } from "@/lib/apiAuth";
 import { evaluateDateAvailability } from "@/lib/calendarService";
 import {
-  createBooking,
-  findExistingBooking,
+  bulkCreateBookingsAndOps,
+  getExistingBookingDates,
   getStudentById,
-  initDailyOperation,
 } from "@/lib/repository";
-import { dbAddSaitmAudit, dbListExamPeriods, dbRecordExamPeriodBooking } from "@/lib/supabaseSaitmStore";
+import {
+  dbAddSaitmAudit,
+  dbBulkRecordExamPeriodBookings,
+  dbListExamPeriods,
+} from "@/lib/supabaseSaitmStore";
 
 const batchSchema = z.object({
   examPeriodId: z.string().min(1),
   dates: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).min(1).max(60),
 });
 
-/** POST /api/booking/batch — exam-period multi-day booking with strict
- * server-side validation for every date and per-date feedback. Outside an
- * active exam period, normal booking remains strictly next-day-only. */
+/** POST /api/booking/batch — optimized single-batch multi-date exam booking. */
 export async function POST(req: Request) {
   const session = await requireRole(["student"]);
   if (session instanceof NextResponse) return session;
@@ -34,19 +35,31 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Invalid request.", details: parsed.error.flatten() }, { status: 400 });
   }
 
-  const periods = await dbListExamPeriods();
+  const [periods, student] = await Promise.all([
+    dbListExamPeriods(),
+    getStudentById(studentId),
+  ]);
   const period = periods.find((p) => p.examPeriodId === parsed.data.examPeriodId && p.active);
   if (!period) {
     return NextResponse.json({ error: "Selected exam period is not active." }, { status: 404 });
   }
-
-  const student = await getStudentById(studentId);
   if (!student || student.status !== "Active") {
     return NextResponse.json({ error: "Student record not found or inactive." }, { status: 404 });
   }
 
   const uniqueDates = Array.from(new Set(parsed.data.dates)).sort();
+  const existingSet = await getExistingBookingDates(studentId, uniqueDates);
+  const availChecks = await Promise.all(uniqueDates.map((d) => evaluateDateAvailability(d)));
+  const availMap = new Map(availChecks.map((a) => [a.date, a]));
+
   const results: { date: string; success: boolean; message: string }[] = [];
+  const toInsert: {
+    bookingId: string;
+    travelDate: string;
+    defaultVehicleId: string;
+    reason: string;
+    timestamp: string;
+  }[] = [];
   const timestamp = new Date().toISOString();
 
   for (const travelDate of uniqueDates) {
@@ -58,55 +71,43 @@ export async function POST(req: Request) {
       });
       continue;
     }
-
-    const avail = await evaluateDateAvailability(travelDate);
-    if (!avail.available) {
-      results.push({ date: travelDate, success: false, message: avail.reason });
+    const avail = availMap.get(travelDate);
+    if (!avail || !avail.available) {
+      results.push({ date: travelDate, success: false, message: avail?.reason || "Not bookable." });
       continue;
     }
-
-    const existing = await findExistingBooking(studentId, travelDate);
-    if (existing) {
+    if (existingSet.has(travelDate)) {
       results.push({ date: travelDate, success: false, message: "Already booked." });
       continue;
     }
 
-    const bookingId = uuid();
-    await createBooking({
-      bookingId,
+    toInsert.push({
+      bookingId: uuid(),
       travelDate,
-      studentId,
       defaultVehicleId: student.defaultVehicleId,
-      bookingStatus: "Booked",
+      reason: `Exam Period: ${period.name}`,
       timestamp,
     });
-    await initDailyOperation({
-      date: travelDate,
-      studentId,
-      defaultVehicleId: student.defaultVehicleId,
-      operationalVehicleId: student.defaultVehicleId,
-      clubbed: false,
-      changedBy: "",
-      changedAt: timestamp,
-      reason: `Exam Period: ${period.name}`,
-    });
-    await dbRecordExamPeriodBooking(period.examPeriodId, studentId, travelDate, bookingId);
     results.push({ date: travelDate, success: true, message: "Booked." });
   }
 
-  const bookedCount = results.filter((r) => r.success).length;
+  if (toInsert.length > 0) {
+    const inserted = await bulkCreateBookingsAndOps(studentId, toInsert);
+    await dbBulkRecordExamPeriodBookings(period.examPeriodId, studentId, inserted);
+  }
+
   await dbAddSaitmAudit(
     session.user.name || studentId,
     "EXAM_BATCH_BOOK",
     "ExamPeriod",
     period.examPeriodId,
     "",
-    `${studentId} booked ${bookedCount}/${uniqueDates.length} date(s)`
+    `${studentId} booked ${toInsert.length}/${uniqueDates.length} date(s)`
   );
 
   return NextResponse.json({
-    success: bookedCount > 0,
-    bookedCount,
+    success: toInsert.length > 0,
+    bookedCount: toInsert.length,
     totalRequested: uniqueDates.length,
     results,
   });

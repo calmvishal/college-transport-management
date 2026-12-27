@@ -1,14 +1,24 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { useSession } from "next-auth/react";
 import NavBar from "@/components/NavBar";
 import StatusBadge from "@/components/StatusBadge";
 import DateNav from "@/components/DateNav";
-import ExamBookingCalendar from "@/components/ExamBookingCalendar";
 import { useToast } from "@/components/ToastProvider";
 import { todayKey, nextBookableDateKey, addDays } from "@/lib/dateUtils";
+
+// Lazy-load exam calendar JS only when an exam period is actually active
+const ExamBookingCalendar = dynamic(() => import("@/components/ExamBookingCalendar"), {
+  ssr: false,
+  loading: () => (
+    <div className="card animate-pulse py-4 text-center text-xs text-slate-400">
+      Loading exam booking calendar…
+    </div>
+  ),
+});
 
 interface StudentStatus {
   date: string;
@@ -31,7 +41,20 @@ interface StudentStatus {
   vehicleStatus: "Sent" | "Not Sent" | null;
   attendance: string;
   holidayOnBookableDate: string | null;
+  bookingWindow?: {
+    config: {
+      enabled: boolean;
+      startTime: string;
+      endTime: string;
+    };
+    currentIstTime: string;
+    isOpen: boolean;
+    reason: string;
+    formattedStart: string;
+    formattedEnd: string;
+  };
   coordinatorRoutes: string[];
+  activeExamPeriods?: { examPeriodId: string }[];
 }
 
 interface HistoryBooking {
@@ -50,6 +73,7 @@ export default function StudentPage() {
   const [showHistory, setShowHistory] = useState(false);
   const [loading, setLoading] = useState(true);
   const [booking, setBooking] = useState(false);
+  const bookingLock = useRef(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -75,17 +99,41 @@ export default function StudentPage() {
   }, [showHistory, loadHistory]);
 
   async function handleBook() {
+    // Ref guard prevents accidental double-tap POSTs within the same render frame
+    if (bookingLock.current) return;
+    bookingLock.current = true;
     setBooking(true);
-    const res = await fetch("/api/booking", { method: "POST" });
-    const data = await res.json();
-    if (res.ok) {
-      showToast("Booking confirmed.", "success");
-      load();
-      if (showHistory) loadHistory();
-    } else {
-      showToast(data.error || "Booking failed.", "error");
+    try {
+      const res = await fetch("/api/booking", { method: "POST" });
+      const data = await res.json();
+      if (res.ok) {
+        showToast("Booking confirmed.", "success");
+        // Immediately reflect server-confirmed booking state without re-fetching dashboard
+        setStatus((prev) =>
+          prev
+            ? {
+                ...prev,
+                booked: true,
+                operationalVehicleId: prev.defaultVehicleId,
+                operationalVehicleNumber: prev.defaultVehicleNumber,
+                clubbed: false,
+                attendance: "Pending",
+              }
+            : prev
+        );
+        if (showHistory) loadHistory();
+      } else {
+        showToast(data.error || "Booking failed.", "error");
+        if (res.status === 403 || res.status === 409) {
+          load();
+        }
+      }
+    } catch {
+      showToast("Network error. Please check your connection and try again.", "error");
+    } finally {
+      bookingLock.current = false;
+      setBooking(false);
     }
-    setBooking(false);
   }
 
   const minViewDate = addDays(todayKey(), -7);
@@ -218,17 +266,49 @@ export default function StudentPage() {
                   <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900">
                     {status.date} is not bookable ({status.holidayOnBookableDate}).
                   </div>
+                ) : status.bookingWindow && !status.bookingWindow.isOpen ? (
+                  <div className="space-y-2.5">
+                    <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-900">
+                      <p className="font-semibold">Booking Window Closed</p>
+                      <p className="mt-0.5 text-xs">{status.bookingWindow.reason}</p>
+                      <p className="mt-1 text-[11px] text-red-700">
+                        Daily window: {status.bookingWindow.formattedStart} –{" "}
+                        {status.bookingWindow.formattedEnd} IST (Now:{" "}
+                        {status.bookingWindow.currentIstTime} IST)
+                      </p>
+                    </div>
+                    <button
+                      className="btn-primary w-full opacity-50"
+                      disabled
+                      aria-disabled="true"
+                    >
+                      Booking Closed for {status.date}
+                    </button>
+                  </div>
                 ) : (
-                  <button className="btn-primary w-full" onClick={handleBook} disabled={booking}>
-                    {booking ? "Booking…" : `Book Bus for Tomorrow (${status.date})`}
-                  </button>
+                  <div className="space-y-2">
+                    {status.bookingWindow?.config.enabled && (
+                      <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+                        Booking open today:{" "}
+                        <strong>
+                          {status.bookingWindow.formattedStart} –{" "}
+                          {status.bookingWindow.formattedEnd} IST
+                        </strong>
+                      </div>
+                    )}
+                    <button className="btn-primary w-full" onClick={handleBook} disabled={booking}>
+                      {booking ? "Booking…" : `Book Bus for Tomorrow (${status.date})`}
+                    </button>
+                  </div>
                 ))}
             </div>
           )}
         </div>
 
-        {/* Active Exam Period Multi-Day Booking */}
-        <ExamBookingCalendar onBooked={() => { load(); if (showHistory) loadHistory(); }} />
+        {/* Active Exam Period Multi-Day Booking — only loaded & fetched when active */}
+        {status?.activeExamPeriods && status.activeExamPeriods.length > 0 && (
+          <ExamBookingCalendar onBooked={() => { load(); if (showHistory) loadHistory(); }} />
+        )}
 
         {/* Booking History (Current + Previous Month) */}
         <div className="card">

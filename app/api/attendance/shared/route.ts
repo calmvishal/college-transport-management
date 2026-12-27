@@ -4,6 +4,7 @@ import { v4 as uuid } from "uuid";
 import { requireSession } from "@/lib/apiAuth";
 import { canDriverMarkAttendance, canStudentCoordinateRoute } from "@/lib/permissions";
 import {
+  bulkUpsertAttendance,
   createBooking,
   findExistingBooking,
   getAllStudents,
@@ -12,16 +13,15 @@ import {
   getDailyOperationsForDate,
   getVehicleStatusForDate,
   initDailyOperation,
-  upsertAttendance,
 } from "@/lib/repository";
 import {
   dbAddSaitmAudit,
-  dbDeleteAttendanceNote,
+  dbBulkDeleteAttendanceNotes,
+  dbBulkUpsertAttendanceNotes,
   dbGetAllStudentMeta,
   dbListAttendanceNotesForDate,
   dbListRoutes,
   dbListStops,
-  dbUpsertAttendanceNote,
 } from "@/lib/supabaseSaitmStore";
 import {
   buildStudentDailyViews,
@@ -205,43 +205,50 @@ export async function POST(req: Request) {
   const dailyOps = await getDailyOperationsForDate(date);
   const opByStudent = new Map(dailyOps.map((o) => [o.studentId, o.operationalVehicleId]));
 
-  let savedCount = 0;
-  for (const m of marks) {
-    const stu = studentMap.get(m.studentId);
-    if (!stu) continue;
-    const opVehicleId = opByStudent.get(m.studentId) || stu.defaultVehicleId;
-    await upsertAttendance({
-      attendanceId: `${date}-${m.studentId}`,
-      date,
-      studentId: m.studentId,
-      studentName: stu.name,
-      defaultVehicleId: stu.defaultVehicleId,
-      operationalVehicleId: opVehicleId,
-      vehicleId: opVehicleId,
-      driverId: actor,
-      status: m.status,
-      absenceReason: m.status === "Present" ? "" : m.absenceReason,
-      timestamp,
-    });
-    savedCount++;
-  }
-
-  for (const n of notes) {
-    if (!studentMap.has(n.studentId)) continue;
-    if (!n.noteText.trim()) {
-      await dbDeleteAttendanceNote(date, n.studentId);
-    } else {
-      await dbUpsertAttendanceNote({
+  // Single batched attendance upsert (was N x 2 sequential DB round trips!)
+  const attendanceBatch = marks
+    .map((m) => {
+      const stu = studentMap.get(m.studentId);
+      if (!stu) return null;
+      const opVehicleId = opByStudent.get(m.studentId) || stu.defaultVehicleId;
+      return {
+        attendanceId: `${date}-${m.studentId}`,
         date,
-        studentId: n.studentId,
-        route: routeCode,
-        noteType: n.noteType,
-        noteText: n.noteText.trim(),
-        createdBy: actor,
-        updatedAt: timestamp,
-      });
-    }
-  }
+        studentId: m.studentId,
+        studentName: stu.name,
+        defaultVehicleId: stu.defaultVehicleId,
+        operationalVehicleId: opVehicleId,
+        vehicleId: opVehicleId,
+        driverId: actor,
+        status: m.status,
+        absenceReason: m.status === "Present" ? "" : m.absenceReason,
+        timestamp,
+      };
+    })
+    .filter((r): r is NonNullable<typeof r> => r !== null);
+
+  const notesToUpsert = notes
+    .filter((n) => studentMap.has(n.studentId) && n.noteText.trim())
+    .map((n) => ({
+      date,
+      studentId: n.studentId,
+      route: routeCode,
+      noteType: n.noteType,
+      noteText: n.noteText.trim(),
+      createdBy: actor,
+      updatedAt: timestamp,
+    }));
+  const noteIdsToDelete = notes
+    .filter((n) => studentMap.has(n.studentId) && !n.noteText.trim())
+    .map((n) => n.studentId);
+
+  await Promise.all([
+    bulkUpsertAttendance(attendanceBatch),
+    dbBulkUpsertAttendanceNotes(date, routeCode, notesToUpsert),
+    dbBulkDeleteAttendanceNotes(date, noteIdsToDelete),
+  ]);
+
+  const savedCount = attendanceBatch.length;
 
   await dbAddSaitmAudit(
     actor,

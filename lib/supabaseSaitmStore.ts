@@ -23,6 +23,23 @@ import * as localStore from "./saitmStore";
  * - When USE_LOCAL_MOCK=true locally: falls back cleanly to localStore.
  */
 
+// Short-lived reference cache ONLY for safe, slowly-changing reference data
+// (routes & stop sequences). Invalidated immediately on every write.
+// NEVER caches bookings, availability, overrides, permissions, or attendance.
+const REF_TTL_MS = 60_000;
+let routesCache: { data: RouteRecord[]; expiresAt: number } | null = null;
+const stopsCache = new Map<string, { data: RouteStopRecord[]; expiresAt: number }>();
+
+function invalidateRoutesCache() {
+  routesCache = null;
+  stopsCache.clear();
+}
+
+function invalidateStopsCache(routeCode?: string) {
+  if (routeCode) stopsCache.delete(routeCode);
+  else stopsCache.clear();
+}
+
 async function routeIdByCode(routeCode: string): Promise<string | null> {
   const sb = getSupabaseAdmin();
   const { data } = await sb.from("routes").select("id").eq("route_code", routeCode).maybeSingle();
@@ -92,16 +109,22 @@ export async function dbListSaitmAuditLogs(limit = 100): Promise<AuditLogRecord[
 // ============================================================================
 export async function dbListRoutes(): Promise<RouteRecord[]> {
   if (!isSupabaseEnabled()) return localStore.listRoutes();
+  if (routesCache && Date.now() < routesCache.expiresAt) return routesCache.data;
   const sb = getSupabaseAdmin();
-  const { data, error } = await sb.from("routes").select("*").order("route_code", { ascending: true });
+  const { data, error } = await sb
+    .from("routes")
+    .select("id, route_code, name, description, status")
+    .order("route_code", { ascending: true });
   if (error) throw error;
-  return (data || []).map((r) => ({
+  const mapped = (data || []).map((r) => ({
     routeId: r.id,
     routeCode: r.route_code,
     name: r.name,
     description: r.description || "",
     status: r.status,
   }));
+  routesCache = { data: mapped, expiresAt: Date.now() + REF_TTL_MS };
+  return mapped;
 }
 
 export async function dbUpsertRoute(input: {
@@ -146,6 +169,7 @@ export async function dbUpsertRoute(input: {
         sb.from("vehicles").update({ route_code: cleanCode }).eq("route_id", input.routeId),
       ]);
     }
+    invalidateRoutesCache();
     return {
       routeId: data.id,
       routeCode: data.route_code,
@@ -166,9 +190,10 @@ export async function dbUpsertRoute(input: {
       },
       { onConflict: "route_code" }
     )
-    .select("*")
+    .select("id, route_code, name, description, status")
     .single();
   if (error) throw error;
+  invalidateRoutesCache();
   return {
     routeId: data.id,
     routeCode: data.route_code,
@@ -191,15 +216,20 @@ export async function dbDeleteRoute(
     .eq("route_id", routeId);
   const { error } = await sb.from("routes").delete().eq("id", routeId);
   if (error) throw error;
+  invalidateRoutesCache();
   return { ok: true, deletedCode: rt.route_code, removedStops: stopCount || 0 };
 }
 
 export async function dbListStops(routeCode?: string): Promise<RouteStopRecord[]> {
   if (!isSupabaseEnabled()) return localStore.listStops(routeCode);
+  const cacheKey = routeCode || "__ALL__";
+  const cached = stopsCache.get(cacheKey);
+  if (cached && Date.now() < cached.expiresAt) return cached.data;
+
   const sb = getSupabaseAdmin();
   let query = sb
     .from("route_stops")
-    .select("*, routes(route_code)")
+    .select("id, stop_name, sequence_number, expected_pickup_time, status, routes(route_code)")
     .order("sequence_number", { ascending: true });
   if (routeCode) {
     const rtId = await routeIdByCode(routeCode);
@@ -208,7 +238,7 @@ export async function dbListStops(routeCode?: string): Promise<RouteStopRecord[]
   }
   const { data, error } = await query;
   if (error) throw error;
-  return (data || []).map((r: any) => ({
+  const mapped = (data || []).map((r: any) => ({
     stopId: r.id,
     routeCode: r.routes?.route_code || routeCode || "",
     stopName: r.stop_name,
@@ -216,6 +246,8 @@ export async function dbListStops(routeCode?: string): Promise<RouteStopRecord[]
     expectedPickupTime: r.expected_pickup_time,
     status: r.status,
   }));
+  stopsCache.set(cacheKey, { data: mapped, expiresAt: Date.now() + REF_TTL_MS });
+  return mapped;
 }
 
 export async function dbCreateStop(input: {
@@ -252,6 +284,7 @@ export async function dbCreateStop(input: {
     .select("*")
     .single();
   if (error) throw error;
+  invalidateStopsCache();
   return {
     stopId: data.id,
     routeCode: input.routeCode,
@@ -282,6 +315,7 @@ export async function dbUpdateStop(
     .maybeSingle();
   if (error) throw error;
   if (!data) return null;
+  invalidateStopsCache();
   return {
     stopId: data.id,
     routeCode: (data as any).routes?.route_code || "",
@@ -314,6 +348,7 @@ export async function dbReorderStops(
         .eq("route_id", rtId);
     }
   }
+  invalidateStopsCache();
   return dbListStops(routeCode);
 }
 
@@ -357,6 +392,7 @@ export async function dbDeleteStop(
   for (let i = 0; i < (remaining || []).length; i++) {
     await sb.from("route_stops").update({ sequence_number: i + 1 }).eq("id", remaining![i].id);
   }
+  invalidateStopsCache();
   return true;
 }
 
@@ -477,7 +513,7 @@ export async function dbGetCoordinatorRoutesForStudent(studentCode: string): Pro
     .eq("status", "Active");
   return (data || [])
     .map((r: any) => r.routes?.route_code)
-    .filter(Boolean);
+    .filter((r): r is NonNullable<typeof r> => r !== null);
 }
 
 export async function dbAssignCoordinator(
@@ -934,6 +970,81 @@ export async function dbUpsertAttendanceNote(note: AttendanceNoteRecord): Promis
     },
     { onConflict: "note_date,student_id" }
   );
+}
+
+export async function dbBulkRecordExamPeriodBookings(
+  examPeriodId: string,
+  studentCode: string,
+  bookings: { id: string; travelDate: string; bookingId: string }[]
+): Promise<void> {
+  if (bookings.length === 0) return;
+  if (!isSupabaseEnabled()) {
+    for (const b of bookings) {
+      localStore.recordExamPeriodBooking(examPeriodId, studentCode, b.travelDate, b.bookingId);
+    }
+    return;
+  }
+  const stuId = await studentIdByCode(studentCode);
+  if (!stuId) return;
+  const sb = getSupabaseAdmin();
+  await sb.from("exam_period_bookings").upsert(
+    bookings.map((b) => ({
+      exam_period_id: examPeriodId,
+      booking_id: b.id,
+      student_id: stuId,
+      travel_date: b.travelDate,
+    })),
+    { onConflict: "exam_period_id,student_id,travel_date" }
+  );
+}
+
+export async function dbBulkUpsertAttendanceNotes(
+  date: string,
+  routeCode: string,
+  notes: AttendanceNoteRecord[]
+): Promise<void> {
+  if (notes.length === 0) return;
+  if (!isSupabaseEnabled()) {
+    for (const n of notes) localStore.upsertAttendanceNote(n);
+    return;
+  }
+  const sb = getSupabaseAdmin();
+  const rtId = await routeIdByCode(routeCode);
+  const codes = Array.from(new Set(notes.map((n) => n.studentId)));
+  const { data: stuRows } = await sb.from("students").select("id, student_code").in("student_code", codes);
+  const stuMap = new Map((stuRows || []).map((s) => [s.student_code, s.id]));
+  const rows = notes
+    .map((n) => {
+      const stuId = stuMap.get(n.studentId);
+      if (!stuId) return null;
+      return {
+        note_date: date,
+        student_id: stuId,
+        route_id: rtId,
+        note_type: n.noteType,
+        note_text: n.noteText,
+        created_by: n.createdBy,
+        updated_at: new Date().toISOString(),
+      };
+    })
+    .filter((r): r is NonNullable<typeof r> => r !== null);
+  if (rows.length > 0) {
+    await sb.from("attendance_notes").upsert(rows, { onConflict: "note_date,student_id" });
+  }
+}
+
+export async function dbBulkDeleteAttendanceNotes(date: string, studentCodes: string[]): Promise<void> {
+  if (studentCodes.length === 0) return;
+  if (!isSupabaseEnabled()) {
+    for (const code of studentCodes) localStore.deleteAttendanceNote(date, code);
+    return;
+  }
+  const sb = getSupabaseAdmin();
+  const { data: stuRows } = await sb.from("students").select("id").in("student_code", studentCodes);
+  const ids = (stuRows || []).map((s) => s.id);
+  if (ids.length > 0) {
+    await sb.from("attendance_notes").delete().eq("note_date", date).in("student_id", ids);
+  }
 }
 
 export async function dbDeleteAttendanceNote(date: string, studentCode: string): Promise<void> {

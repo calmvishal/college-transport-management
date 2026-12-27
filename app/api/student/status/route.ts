@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireRole } from "@/lib/apiAuth";
 import { evaluateDateAvailability } from "@/lib/calendarService";
+import { getBookingWindowStatus } from "@/lib/bookingWindow";
 import {
   findDailyOperation,
   findExistingBooking,
@@ -50,6 +51,7 @@ export async function GET(req: Request) {
     stops,
     examPeriods,
     coordinatorRoutes,
+    bookingWindow,
   ] = await Promise.all([
     findExistingBooking(studentId, date),
     findDailyOperation(date, studentId),
@@ -62,6 +64,7 @@ export async function GET(req: Request) {
     dbListStops(student.route),
     dbListExamPeriods(),
     dbGetCoordinatorRoutesForStudent(studentId),
+    getBookingWindowStatus(),
   ]);
 
   const routeObj = routes.find((r) => r.routeCode === student.route);
@@ -110,6 +113,7 @@ export async function GET(req: Request) {
     attendance,
     holidayOnBookableDate: !availability.available && isBookableDay ? availability.reason : null,
     availability,
+    bookingWindow,
     activeExamPeriods,
     coordinatorRoutes,
   });

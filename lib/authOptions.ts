@@ -5,6 +5,8 @@ import bcrypt from "bcryptjs";
 import { getUserByAuthId } from "./repository";
 import { dbGetCoordinatorRoutesForStudent, dbGetPasswordOverride } from "./supabaseSaitmStore";
 
+const COORD_REFRESH_MS = 5 * 60 * 1000; // Refresh coordinator routes at most every 5 min
+
 export const authOptions: NextAuthOptions = {
   session: { strategy: "jwt" },
   pages: {
@@ -56,13 +58,26 @@ export const authOptions: NextAuthOptions = {
         token.studentId = (user as any).studentId;
         token.userId = (user as any).id;
         token.coordinatorRoutes = (user as any).coordinatorRoutes || [];
+        token.coordinatorCheckedAt = Date.now();
         token.forcePasswordChange = Boolean((user as any).forcePasswordChange);
+        return token;
       }
+
       if (trigger === "update" && session?.forcePasswordChange === false) {
         token.forcePasswordChange = false;
       }
-      if (token.role === "student" && token.studentId) {
+
+      // Only refresh coordinator routes when TTL expires (avoids 2 extra DB
+      // round trips on EVERY single API call while API routes still enforce
+      // real-time server-side authorization directly against Supabase).
+      const lastChecked = (token.coordinatorCheckedAt as number) || 0;
+      if (
+        token.role === "student" &&
+        token.studentId &&
+        Date.now() - lastChecked > COORD_REFRESH_MS
+      ) {
         token.coordinatorRoutes = await dbGetCoordinatorRoutesForStudent(token.studentId);
+        token.coordinatorCheckedAt = Date.now();
       }
       return token;
     },

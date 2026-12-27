@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import DateNav from "@/components/DateNav";
 import { useToast } from "@/components/ToastProvider";
 import { todayKey } from "@/lib/dateUtils";
@@ -30,6 +30,18 @@ interface UnbookedStudent {
   defaultVehicleId: string;
 }
 
+export interface AttendanceMeta {
+  routeName: string;
+  canEdit: boolean;
+  permissionReason: string;
+  stops: {
+    stopId: string;
+    stopName: string;
+    sequenceNumber: number;
+    expectedPickupTime: string;
+  }[];
+}
+
 interface SharedPayload {
   date: string;
   routeCode: string;
@@ -37,6 +49,7 @@ interface SharedPayload {
   canEdit: boolean;
   roleLabel: string;
   permissionReason: string;
+  stops?: AttendanceMeta["stops"];
   roster: RosterRow[];
   summary: {
     totalBooked: number;
@@ -49,12 +62,150 @@ interface SharedPayload {
   unbookedStudents: UnbookedStudent[];
 }
 
+const AttendanceStudentRow = memo(function AttendanceStudentRow({
+  row,
+  isPresent,
+  note,
+  canEdit,
+  noteOpen,
+  onMark,
+  onToggleNote,
+  onUpdateNote,
+}: {
+  row: RosterRow;
+  isPresent: boolean;
+  note?: NoteEntry;
+  canEdit: boolean;
+  noteOpen: boolean;
+  onMark: (studentId: string, status: "Present" | "Absent - Student") => void;
+  onToggleNote: (studentId: string) => void;
+  onUpdateNote: (studentId: string, patch: NoteEntry) => void;
+}) {
+  const showHosteler = row.isRegularHosteler || note?.noteType === "single_day_hosteler";
+  const notSent = row.attendance === "Absent - Vehicle Not Sent";
+
+  return (
+    <div className="p-3 sm:px-4">
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-sm font-semibold text-slate-900">{row.studentName}</span>
+            {showHosteler && (
+              <span className="rounded-full bg-accent-100 px-2 py-0.5 text-[10px] font-semibold text-accent-700">
+                Hosteler
+              </span>
+            )}
+            {note?.noteText && (
+              <span className="rounded-full bg-brand-50 px-2 py-0.5 text-[10px] font-medium text-brand-700">
+                Note: {note.noteText}
+              </span>
+            )}
+          </div>
+          <div className="text-[11px] text-slate-500">
+            {row.studentId} · Bus: {row.operationalVehicleId || row.defaultVehicleId}
+            {notSent && " · Vehicle Not Sent"}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {canEdit && !notSent ? (
+            <>
+              <button
+                type="button"
+                onClick={() => onMark(row.studentId, "Present")}
+                className={`min-h-[40px] flex-1 rounded-lg px-4 text-xs font-semibold transition sm:flex-none ${
+                  isPresent
+                    ? "bg-emerald-600 text-white"
+                    : "border border-stone-300 bg-white text-slate-600 hover:bg-emerald-50"
+                }`}
+              >
+                Present
+              </button>
+              <button
+                type="button"
+                onClick={() => onMark(row.studentId, "Absent - Student")}
+                className={`min-h-[40px] flex-1 rounded-lg px-4 text-xs font-semibold transition sm:flex-none ${
+                  !isPresent
+                    ? "bg-red-600 text-white"
+                    : "border border-stone-300 bg-white text-slate-600 hover:bg-red-50"
+                }`}
+              >
+                Absent
+              </button>
+              <button
+                type="button"
+                onClick={() => onToggleNote(row.studentId)}
+                className="min-h-[40px] rounded-lg border border-stone-300 px-2.5 text-xs font-medium text-slate-600 hover:bg-brand-50"
+              >
+                Note
+              </button>
+            </>
+          ) : (
+            <span
+              className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
+                row.attendance === "Present"
+                  ? "bg-emerald-50 text-emerald-700"
+                  : row.attendance === "Pending"
+                  ? "bg-amber-50 text-amber-700"
+                  : "bg-red-50 text-red-700"
+              }`}
+            >
+              {row.attendance}
+            </span>
+          )}
+        </div>
+      </div>
+
+      {noteOpen && canEdit && (
+        <div className="mt-2.5 flex flex-col gap-2 rounded-lg border border-brand-100 bg-brand-50/50 p-2.5 sm:flex-row">
+          <select
+            className="input-field sm:w-48"
+            value={note?.noteType || "single_day_hosteler"}
+            onChange={(e) =>
+              onUpdateNote(row.studentId, {
+                noteType: e.target.value as NoteEntry["noteType"],
+                noteText: note?.noteText || "Hosteler today",
+              })
+            }
+          >
+            <option value="single_day_hosteler">Single-day Hosteler</option>
+            <option value="special_pickup">Special Pickup</option>
+            <option value="temp_route_change">Temp Route Change</option>
+            <option value="other">Other</option>
+          </select>
+          <input
+            type="text"
+            className="input-field flex-1"
+            placeholder="e.g. Hosteler today"
+            value={note?.noteText || ""}
+            onChange={(e) =>
+              onUpdateNote(row.studentId, {
+                noteType: note?.noteType || "single_day_hosteler",
+                noteText: e.target.value,
+              })
+            }
+          />
+          <button
+            type="button"
+            className="btn-secondary text-xs"
+            onClick={() => onToggleNote(row.studentId)}
+          >
+            Done
+          </button>
+        </div>
+      )}
+    </div>
+  );
+});
+
 export default function AttendanceWorkspace({
   title,
   routeCode,
+  onMeta,
 }: {
   title: string;
   routeCode?: string;
+  onMeta?: (meta: AttendanceMeta) => void;
 }) {
   const { showToast } = useToast();
   const [date, setDate] = useState(todayKey());
@@ -75,6 +226,14 @@ export default function AttendanceWorkspace({
     if (res.ok) {
       const json: SharedPayload = await res.json();
       setData(json);
+      if (onMeta) {
+        onMeta({
+          routeName: json.routeName,
+          canEdit: json.canEdit,
+          permissionReason: json.permissionReason,
+          stops: json.stops || [],
+        });
+      }
       const nextMarks: Record<string, "Present" | "Absent - Student"> = {};
       const nextNotes: Record<string, NoteEntry> = {};
       json.roster.forEach((r) => {
@@ -91,7 +250,19 @@ export default function AttendanceWorkspace({
       setData(null);
     }
     setLoading(false);
-  }, [date, routeCode, showToast]);
+  }, [date, routeCode, showToast, onMeta]);
+
+  const handleMark = useCallback((studentId: string, status: "Present" | "Absent - Student") => {
+    setMarks((m) => (m[studentId] === status ? m : { ...m, [studentId]: status }));
+  }, []);
+
+  const handleToggleNote = useCallback((studentId: string) => {
+    setOpenNoteFor((prev) => (prev === studentId ? null : studentId));
+  }, []);
+
+  const handleUpdateNote = useCallback((studentId: string, patch: NoteEntry) => {
+    setNotes((prev) => ({ ...prev, [studentId]: patch }));
+  }, []);
 
   useEffect(() => {
     load();
@@ -285,142 +456,19 @@ export default function AttendanceWorkspace({
                   </div>
 
                   <div className="divide-y divide-stone-100">
-                    {group.students.map((row) => {
-                      const isPresent = (marks[row.studentId] || "Present") === "Present";
-                      const note = notes[row.studentId];
-                      const showHosteler = row.isRegularHosteler || note?.noteType === "single_day_hosteler";
-                      const notSent = row.attendance === "Absent - Vehicle Not Sent";
-
-                      return (
-                        <div key={row.studentId} className="p-3 sm:px-4">
-                          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-                            <div>
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="text-sm font-semibold text-slate-900">
-                                  {row.studentName}
-                                </span>
-                                {showHosteler && (
-                                  <span className="rounded-full bg-accent-100 px-2 py-0.5 text-[10px] font-semibold text-accent-700">
-                                    Hosteler
-                                  </span>
-                                )}
-                                {note?.noteText && (
-                                  <span className="rounded-full bg-brand-50 px-2 py-0.5 text-[10px] font-medium text-brand-700">
-                                    Note: {note.noteText}
-                                  </span>
-                                )}
-                              </div>
-                              <div className="text-[11px] text-slate-500">
-                                {row.studentId} · Bus: {row.operationalVehicleId || row.defaultVehicleId}
-                                {notSent && " · Vehicle Not Sent"}
-                              </div>
-                            </div>
-
-                            <div className="flex items-center gap-2">
-                              {data.canEdit && !notSent ? (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setMarks((m) => ({ ...m, [row.studentId]: "Present" }))
-                                    }
-                                    className={`min-h-[40px] flex-1 rounded-lg px-4 text-xs font-semibold transition sm:flex-none ${
-                                      isPresent
-                                        ? "bg-emerald-600 text-white"
-                                        : "border border-stone-300 bg-white text-slate-600 hover:bg-emerald-50"
-                                    }`}
-                                  >
-                                    Present
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setMarks((m) => ({ ...m, [row.studentId]: "Absent - Student" }))
-                                    }
-                                    className={`min-h-[40px] flex-1 rounded-lg px-4 text-xs font-semibold transition sm:flex-none ${
-                                      !isPresent
-                                        ? "bg-red-600 text-white"
-                                        : "border border-stone-300 bg-white text-slate-600 hover:bg-red-50"
-                                    }`}
-                                  >
-                                    Absent
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setOpenNoteFor((prev) =>
-                                        prev === row.studentId ? null : row.studentId
-                                      )
-                                    }
-                                    className="min-h-[40px] rounded-lg border border-stone-300 px-2.5 text-xs font-medium text-slate-600 hover:bg-brand-50"
-                                  >
-                                    Note
-                                  </button>
-                                </>
-                              ) : (
-                                <span
-                                  className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
-                                    row.attendance === "Present"
-                                      ? "bg-emerald-50 text-emerald-700"
-                                      : row.attendance === "Pending"
-                                      ? "bg-amber-50 text-amber-700"
-                                      : "bg-red-50 text-red-700"
-                                  }`}
-                                >
-                                  {row.attendance}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-
-                          {/* Single-day note editor (does not modify permanent profile) */}
-                          {openNoteFor === row.studentId && data.canEdit && (
-                            <div className="mt-2.5 flex flex-col gap-2 rounded-lg border border-brand-100 bg-brand-50/50 p-2.5 sm:flex-row">
-                              <select
-                                className="input-field sm:w-48"
-                                value={note?.noteType || "single_day_hosteler"}
-                                onChange={(e) =>
-                                  setNotes((prev) => ({
-                                    ...prev,
-                                    [row.studentId]: {
-                                      noteType: e.target.value as NoteEntry["noteType"],
-                                      noteText: prev[row.studentId]?.noteText || "Hosteler today",
-                                    },
-                                  }))
-                                }
-                              >
-                                <option value="single_day_hosteler">Single-day Hosteler</option>
-                                <option value="special_pickup">Special Pickup</option>
-                                <option value="temp_route_change">Temp Route Change</option>
-                                <option value="other">Other</option>
-                              </select>
-                              <input
-                                type="text"
-                                className="input-field flex-1"
-                                placeholder="e.g. Hosteler today"
-                                value={note?.noteText || ""}
-                                onChange={(e) =>
-                                  setNotes((prev) => ({
-                                    ...prev,
-                                    [row.studentId]: {
-                                      noteType: prev[row.studentId]?.noteType || "single_day_hosteler",
-                                      noteText: e.target.value,
-                                    },
-                                  }))
-                                }
-                              />
-                              <button
-                                type="button"
-                                className="btn-secondary text-xs"
-                                onClick={() => setOpenNoteFor(null)}
-                              >
-                                Done
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
+                    {group.students.map((row) => (
+                      <AttendanceStudentRow
+                        key={row.studentId}
+                        row={row}
+                        isPresent={(marks[row.studentId] || "Present") === "Present"}
+                        note={notes[row.studentId]}
+                        canEdit={data.canEdit}
+                        noteOpen={openNoteFor === row.studentId}
+                        onMark={handleMark}
+                        onToggleNote={handleToggleNote}
+                        onUpdateNote={handleUpdateNote}
+                      />
+                    ))}
                   </div>
                 </div>
               ))}

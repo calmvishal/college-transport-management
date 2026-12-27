@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { v4 as uuid } from "uuid";
 import { requireRole } from "@/lib/apiAuth";
 import { evaluateDateAvailability } from "@/lib/calendarService";
+import { getBookingWindowStatus } from "@/lib/bookingWindow";
 import {
   createBooking,
   findExistingBooking,
@@ -27,13 +28,18 @@ export async function POST() {
     );
   }
 
-  const student = await getStudentById(studentId);
+  const travelDate = nextBookableDateKey();
+  const [student, availability, windowStatus, existing] = await Promise.all([
+    getStudentById(studentId),
+    evaluateDateAvailability(travelDate),
+    getBookingWindowStatus(),
+    findExistingBooking(studentId, travelDate),
+  ]);
+
   if (!student || student.status !== "Active") {
     return NextResponse.json({ error: "Student record not found or inactive." }, { status: 404 });
   }
 
-  const travelDate = nextBookableDateKey();
-  const availability = await evaluateDateAvailability(travelDate);
   if (!availability.available) {
     return NextResponse.json(
       { error: `${travelDate} is not bookable (${availability.reason}).` },
@@ -41,7 +47,13 @@ export async function POST() {
     );
   }
 
-  const existing = await findExistingBooking(studentId, travelDate);
+  if (!windowStatus.isOpen) {
+    return NextResponse.json(
+      { error: windowStatus.reason || "Booking window is currently closed." },
+      { status: 403 }
+    );
+  }
+
   if (existing) {
     return NextResponse.json(
       { error: `You already have a booking for ${travelDate}.` },

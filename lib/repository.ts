@@ -466,6 +466,7 @@ export async function upsertAttendance(record: AttendanceRecord): Promise<void> 
 }
 
 export async function bulkInsertAttendance(records: AttendanceRecord[]): Promise<void> {
+  if (isSupabaseEnabled()) return sbRepo.sbBulkUpsertAttendance(records);
   await appendRows(
     SHEET.Attendance,
     records.map((record) => [
@@ -640,7 +641,56 @@ function mapClubbingHistoryRow(r: Record<string, string>): ClubbingHistoryRecord
  * the main latency fix for that page — filtering by date/route still
  * happens in memory afterwards, same as before, but the network round
  * trip count drops from 6 to (at most) 1. */
-export async function getDailyDashboardBundle(): Promise<{
+export async function bulkUpsertAttendance(records: AttendanceRecord[]): Promise<void> {
+  if (isSupabaseEnabled()) return sbRepo.sbBulkUpsertAttendance(records);
+  for (const r of records) await upsertAttendance(r);
+}
+
+export async function getExistingBookingDates(
+  studentId: string,
+  dates: string[]
+): Promise<Set<string>> {
+  if (isSupabaseEnabled()) return sbRepo.sbGetExistingBookingDates(studentId, dates);
+  const all = await getAllBookings();
+  const target = new Set(dates);
+  return new Set(
+    all
+      .filter((b) => b.studentId === studentId && b.bookingStatus === "Booked" && target.has(b.travelDate))
+      .map((b) => b.travelDate)
+  );
+}
+
+export async function bulkCreateBookingsAndOps(
+  studentId: string,
+  items: { bookingId: string; travelDate: string; defaultVehicleId: string; reason: string; timestamp: string }[]
+): Promise<{ bookingId: string; travelDate: string; id: string }[]> {
+  if (isSupabaseEnabled()) return sbRepo.sbBulkCreateBookingsAndOps(studentId, items);
+  const out: { bookingId: string; travelDate: string; id: string }[] = [];
+  for (const it of items) {
+    await createBooking({
+      bookingId: it.bookingId,
+      travelDate: it.travelDate,
+      studentId,
+      defaultVehicleId: it.defaultVehicleId,
+      bookingStatus: "Booked",
+      timestamp: it.timestamp,
+    });
+    await initDailyOperation({
+      date: it.travelDate,
+      studentId,
+      defaultVehicleId: it.defaultVehicleId,
+      operationalVehicleId: it.defaultVehicleId,
+      clubbed: false,
+      changedBy: "",
+      changedAt: it.timestamp,
+      reason: it.reason,
+    });
+    out.push({ bookingId: it.bookingId, travelDate: it.travelDate, id: it.bookingId });
+  }
+  return out;
+}
+
+export async function getDailyDashboardBundle(date?: string): Promise<{
   vehicles: VehicleRecord[];
   students: StudentRecord[];
   bookings: BookingRecord[];
@@ -648,7 +698,7 @@ export async function getDailyDashboardBundle(): Promise<{
   vehicleStatuses: VehicleDailyStatusRecord[];
   attendance: AttendanceRecord[];
 }> {
-  if (isSupabaseEnabled()) return sbRepo.sbGetDailyDashboardBundle();
+  if (isSupabaseEnabled()) return sbRepo.sbGetDailyDashboardBundle(date);
   const sheets = await batchReadSheets([
     SHEET.Vehicles,
     SHEET.Students,

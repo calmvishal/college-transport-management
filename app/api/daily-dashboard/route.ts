@@ -29,7 +29,7 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: "date must be yyyy-MM-dd." }, { status: 400 });
   }
 
-  const bundle = await getDailyDashboardBundle();
+  const bundle = await getDailyDashboardBundle(date);
 
   // Scope to the incharge's authorized route.
   const vehicles = bundle.vehicles.filter((v) => v.route === session.user.route);

@@ -13,6 +13,16 @@ import type {
   VehicleRecord,
 } from "@/types";
 
+// Short-lived in-memory cache ONLY for safe, slowly-changing reference data
+// (vehicles). Invalidated immediately on every write. Never caches bookings,
+// availability, attendance, overrides, or permissions.
+const REF_CACHE_TTL_MS = 60_000;
+let vehiclesCache: { data: VehicleRecord[]; expiresAt: number } | null = null;
+
+function invalidateVehiclesCache() {
+  vehiclesCache = null;
+}
+
 async function routeUuidForCode(routeCode: string): Promise<string | null> {
   if (!routeCode) return null;
   const sb = getSupabaseAdmin();
@@ -24,7 +34,9 @@ async function routeUuidForCode(routeCode: string): Promise<string | null> {
   return data?.id || null;
 }
 
-async function studentUuidForCode(studentCode: string): Promise<{ id: string; route_id: string | null } | null> {
+async function studentUuidForCode(
+  studentCode: string
+): Promise<{ id: string; route_id: string | null } | null> {
   const sb = getSupabaseAdmin();
   const { data } = await sb
     .from("students")
@@ -37,9 +49,12 @@ async function studentUuidForCode(studentCode: string): Promise<{ id: string; ro
 // ============================================================================
 // USERS / PROFILES
 // ============================================================================
+const PROFILE_COLS =
+  "user_code, name, role, auth_id, password_hash, route_code, vehicle_code, student_code, status, force_password_change";
+
 export async function sbGetAllUsers(): Promise<UserRecord[]> {
   const sb = getSupabaseAdmin();
-  const { data, error } = await sb.from("profiles").select("*");
+  const { data, error } = await sb.from("profiles").select(PROFILE_COLS);
   if (error) throw error;
   return (data || []).map((r) => ({
     userId: r.user_code,
@@ -59,7 +74,7 @@ export async function sbGetUserByAuthId(authId: string): Promise<UserRecord | nu
   const sb = getSupabaseAdmin();
   const { data, error } = await sb
     .from("profiles")
-    .select("*")
+    .select(PROFILE_COLS)
     .ilike("auth_id", authId)
     .maybeSingle();
   if (error) throw error;
@@ -97,26 +112,15 @@ export async function sbCreateUser(user: Omit<UserRecord, "forcePasswordChange">
   if (error) throw error;
 }
 
-export async function sbUpdatePassword(
-  authId: string,
-  passwordHash: string,
-  forcePasswordChange: boolean
-): Promise<boolean> {
-  const sb = getSupabaseAdmin();
-  const { error } = await sb
-    .from("profiles")
-    .update({ password_hash: passwordHash, force_password_change: forcePasswordChange, updated_at: new Date().toISOString() })
-    .ilike("auth_id", authId);
-  if (error) throw error;
-  return true;
-}
-
 // ============================================================================
 // STUDENTS
 // ============================================================================
+const STUDENT_COLS =
+  "student_code, name, class_course, route_code, default_vehicle_code, pickup_stop_id, contact, is_regular_hosteler, status";
+
 export async function sbGetAllStudents(): Promise<StudentRecord[]> {
   const sb = getSupabaseAdmin();
-  const { data, error } = await sb.from("students").select("*");
+  const { data, error } = await sb.from("students").select(STUDENT_COLS);
   if (error) throw error;
   return (data || []).map((r) => ({
     studentId: r.student_code,
@@ -135,7 +139,7 @@ export async function sbGetStudentById(studentId: string): Promise<StudentRecord
   const sb = getSupabaseAdmin();
   const { data, error } = await sb
     .from("students")
-    .select("*")
+    .select(STUDENT_COLS)
     .eq("student_code", studentId)
     .maybeSingle();
   if (error) throw error;
@@ -198,13 +202,18 @@ export async function sbUpdateStudent(
 }
 
 // ============================================================================
-// VEHICLES
+// VEHICLES (60s reference cache, invalidated on every write)
 // ============================================================================
+const VEHICLE_COLS = "vehicle_code, vehicle_number, route_code, capacity, driver_code, status, date_added";
+
 export async function sbGetAllVehicles(): Promise<VehicleRecord[]> {
+  if (vehiclesCache && Date.now() < vehiclesCache.expiresAt) {
+    return vehiclesCache.data;
+  }
   const sb = getSupabaseAdmin();
-  const { data, error } = await sb.from("vehicles").select("*");
+  const { data, error } = await sb.from("vehicles").select(VEHICLE_COLS);
   if (error) throw error;
-  return (data || []).map((r) => ({
+  const mapped = (data || []).map((r) => ({
     vehicleId: r.vehicle_code,
     vehicleNumber: r.vehicle_number,
     route: r.route_code || "",
@@ -213,6 +222,8 @@ export async function sbGetAllVehicles(): Promise<VehicleRecord[]> {
     status: r.status,
     dateAdded: r.date_added || "",
   }));
+  vehiclesCache = { data: mapped, expiresAt: Date.now() + REF_CACHE_TTL_MS };
+  return mapped;
 }
 
 export async function sbCreateVehicle(vehicle: VehicleRecord): Promise<void> {
@@ -229,6 +240,7 @@ export async function sbCreateVehicle(vehicle: VehicleRecord): Promise<void> {
     date_added: vehicle.dateAdded || new Date().toISOString().slice(0, 10),
   });
   if (error) throw error;
+  invalidateVehiclesCache();
 }
 
 export async function sbUpdateVehicle(
@@ -250,6 +262,7 @@ export async function sbUpdateVehicle(
     .update(dbPatch, { count: "exact" })
     .eq("vehicle_code", vehicleId);
   if (error) throw error;
+  invalidateVehiclesCache();
   return (count || 0) > 0;
 }
 
@@ -260,15 +273,18 @@ export async function sbDeleteVehicle(vehicleId: string): Promise<boolean> {
     .delete({ count: "exact" })
     .eq("vehicle_code", vehicleId);
   if (error) throw error;
+  invalidateVehiclesCache();
   return (count || 0) > 0;
 }
 
 // ============================================================================
 // DRIVERS
 // ============================================================================
+const DRIVER_COLS = "driver_code, name, phone, license_info, vehicle_code, route_code, status";
+
 export async function sbGetAllDrivers(): Promise<DriverRecord[]> {
   const sb = getSupabaseAdmin();
-  const { data, error } = await sb.from("drivers").select("*");
+  const { data, error } = await sb.from("drivers").select(DRIVER_COLS);
   if (error) throw error;
   return (data || []).map((r) => ({
     driverId: r.driver_code,
@@ -325,7 +341,9 @@ export async function sbUpdateDriver(
 // ============================================================================
 export async function sbGetAllBookings(): Promise<BookingRecord[]> {
   const sb = getSupabaseAdmin();
-  const { data, error } = await sb.from("bookings").select("*, students(student_code)");
+  const { data, error } = await sb
+    .from("bookings")
+    .select("booking_code, travel_date, default_vehicle_code, booking_status, created_at, students(student_code)");
   if (error) throw error;
   return (data || []).map((r: any) => ({
     bookingId: r.booking_code,
@@ -341,7 +359,7 @@ export async function sbGetBookingsForDate(date: string): Promise<BookingRecord[
   const sb = getSupabaseAdmin();
   const { data, error } = await sb
     .from("bookings")
-    .select("*, students(student_code)")
+    .select("booking_code, travel_date, default_vehicle_code, booking_status, created_at, students(student_code)")
     .eq("travel_date", date)
     .eq("booking_status", "Booked");
   if (error) throw error;
@@ -355,13 +373,30 @@ export async function sbGetBookingsForDate(date: string): Promise<BookingRecord[
   }));
 }
 
+export async function sbGetExistingBookingDates(
+  studentCode: string,
+  dates: string[]
+): Promise<Set<string>> {
+  if (dates.length === 0) return new Set();
+  const st = await studentUuidForCode(studentCode);
+  if (!st) return new Set();
+  const sb = getSupabaseAdmin();
+  const { data } = await sb
+    .from("bookings")
+    .select("travel_date")
+    .eq("student_id", st.id)
+    .eq("booking_status", "Booked")
+    .in("travel_date", dates);
+  return new Set((data || []).map((r) => r.travel_date));
+}
+
 export async function sbFindExistingBooking(studentId: string, date: string): Promise<BookingRecord | null> {
   const st = await studentUuidForCode(studentId);
   if (!st) return null;
   const sb = getSupabaseAdmin();
   const { data, error } = await sb
     .from("bookings")
-    .select("*")
+    .select("booking_code, travel_date, default_vehicle_code, booking_status, created_at")
     .eq("student_id", st.id)
     .eq("travel_date", date)
     .eq("booking_status", "Booked")
@@ -393,6 +428,51 @@ export async function sbCreateBooking(booking: BookingRecord): Promise<void> {
   if (error) throw error;
 }
 
+export async function sbBulkCreateBookingsAndOps(
+  studentCode: string,
+  items: { bookingId: string; travelDate: string; defaultVehicleId: string; reason: string; timestamp: string }[]
+): Promise<{ bookingId: string; travelDate: string; id: string }[]> {
+  if (items.length === 0) return [];
+  const st = await studentUuidForCode(studentCode);
+  if (!st) throw new Error(`Student ${studentCode} not found.`);
+  const sb = getSupabaseAdmin();
+
+  const { data: insertedBookings, error: bkErr } = await sb
+    .from("bookings")
+    .insert(
+      items.map((it) => ({
+        booking_code: it.bookingId,
+        travel_date: it.travelDate,
+        student_id: st.id,
+        route_id: st.route_id,
+        default_vehicle_code: it.defaultVehicleId,
+        booking_status: "Booked",
+      }))
+    )
+    .select("id, booking_code, travel_date");
+  if (bkErr) throw bkErr;
+
+  await sb.from("daily_operations").upsert(
+    items.map((it) => ({
+      op_date: it.travelDate,
+      student_id: st.id,
+      default_vehicle_code: it.defaultVehicleId,
+      operational_vehicle_code: it.defaultVehicleId,
+      clubbed: false,
+      changed_by: "",
+      changed_at: it.timestamp,
+      reason: it.reason,
+    })),
+    { onConflict: "op_date,student_id" }
+  );
+
+  return (insertedBookings || []).map((r) => ({
+    id: r.id,
+    bookingId: r.booking_code,
+    travelDate: r.travel_date,
+  }));
+}
+
 // ============================================================================
 // DAILY OPERATIONS (CLUBBING)
 // ============================================================================
@@ -400,7 +480,7 @@ export async function sbGetDailyOperationsForDate(date: string): Promise<DailyOp
   const sb = getSupabaseAdmin();
   const { data, error } = await sb
     .from("daily_operations")
-    .select("*, students(student_code)")
+    .select("op_date, default_vehicle_code, operational_vehicle_code, clubbed, changed_by, changed_at, reason, students(student_code)")
     .eq("op_date", date);
   if (error) throw error;
   return (data || []).map((r: any) => ({
@@ -472,7 +552,7 @@ export async function sbFindDailyOperation(date: string, studentId: string): Pro
   const sb = getSupabaseAdmin();
   const { data, error } = await sb
     .from("daily_operations")
-    .select("*")
+    .select("op_date, default_vehicle_code, operational_vehicle_code, clubbed, changed_by, changed_at, reason")
     .eq("op_date", date)
     .eq("student_id", st.id)
     .maybeSingle();
@@ -497,7 +577,7 @@ export async function sbGetVehicleStatusForDate(date: string): Promise<VehicleDa
   const sb = getSupabaseAdmin();
   const { data, error } = await sb
     .from("vehicle_daily_status")
-    .select("*")
+    .select("status_date, vehicle_code, status, reason, updated_by, updated_at")
     .eq("status_date", date);
   if (error) throw error;
   return (data || []).map((r) => ({
@@ -527,13 +607,13 @@ export async function sbSetVehicleDailyStatus(record: VehicleDailyStatusRecord):
 }
 
 // ============================================================================
-// ATTENDANCE
+// ATTENDANCE (with single-round-trip bulk upsert!)
 // ============================================================================
 export async function sbGetAttendanceForDate(date: string): Promise<AttendanceRecord[]> {
   const sb = getSupabaseAdmin();
   const { data, error } = await sb
     .from("attendance")
-    .select("*, students(student_code)")
+    .select("attendance_code, attendance_date, student_name, default_vehicle_code, operational_vehicle_code, vehicle_code, marked_by_user_id, status, absence_reason, updated_at, students(student_code)")
     .eq("attendance_date", date);
   if (error) throw error;
   return (data || []).map((r: any) => ({
@@ -552,26 +632,44 @@ export async function sbGetAttendanceForDate(date: string): Promise<AttendanceRe
 }
 
 export async function sbUpsertAttendance(record: AttendanceRecord): Promise<void> {
-  const st = await studentUuidForCode(record.studentId);
-  if (!st) return;
+  await sbBulkUpsertAttendance([record]);
+}
+
+export async function sbBulkUpsertAttendance(records: AttendanceRecord[]): Promise<void> {
+  if (records.length === 0) return;
   const sb = getSupabaseAdmin();
-  const { error } = await sb.from("attendance").upsert(
-    {
-      attendance_code: record.attendanceId,
-      attendance_date: record.date,
-      student_id: st.id,
-      student_name: record.studentName,
-      route_id: st.route_id,
-      default_vehicle_code: record.defaultVehicleId,
-      operational_vehicle_code: record.operationalVehicleId,
-      vehicle_code: record.vehicleId,
-      marked_by_user_id: record.driverId,
-      status: record.status,
-      absence_reason: record.absenceReason || "",
-      updated_at: record.timestamp || new Date().toISOString(),
-    },
-    { onConflict: "student_id,attendance_date" }
-  );
+  const codes = Array.from(new Set(records.map((r) => r.studentId)));
+  const { data: stuRows } = await sb
+    .from("students")
+    .select("id, student_code, route_id")
+    .in("student_code", codes);
+  const stuMap = new Map((stuRows || []).map((s) => [s.student_code, s]));
+
+  const payload = records
+    .map((record) => {
+      const st = stuMap.get(record.studentId);
+      if (!st) return null;
+      return {
+        attendance_code: record.attendanceId,
+        attendance_date: record.date,
+        student_id: st.id,
+        student_name: record.studentName,
+        route_id: st.route_id,
+        default_vehicle_code: record.defaultVehicleId,
+        operational_vehicle_code: record.operationalVehicleId,
+        vehicle_code: record.vehicleId,
+        marked_by_user_id: record.driverId,
+        status: record.status,
+        absence_reason: record.absenceReason || "",
+        updated_at: record.timestamp || new Date().toISOString(),
+      };
+    })
+    .filter((r): r is NonNullable<typeof r> => r !== null);
+
+  if (payload.length === 0) return;
+  const { error } = await sb
+    .from("attendance")
+    .upsert(payload, { onConflict: "student_id,attendance_date" });
   if (error) throw error;
 }
 
@@ -613,7 +711,7 @@ export async function sbGetAllNonWorkingDays(): Promise<NonWorkingDayRecord[]> {
   const sb = getSupabaseAdmin();
   const { data } = await sb
     .from("calendar_rules")
-    .select("*")
+    .select("target_date, reason, created_by, created_at")
     .eq("rule_type", "specific_date")
     .eq("active", true);
   return (data || []).map((r) => ({
@@ -645,40 +743,64 @@ export async function sbRemoveNonWorkingDay(date: string): Promise<boolean> {
   return (count || 0) > 0;
 }
 
-export async function sbGetDailyDashboardBundle() {
-  const sb = getSupabaseAdmin();
+/** Date-scoped daily dashboard bundle — avoids scanning historical months! */
+export async function sbGetDailyDashboardBundle(date?: string) {
   const [vehicles, students, bookings, dailyOps, vehicleStatuses, attendance] = await Promise.all([
     sbGetAllVehicles(),
     sbGetAllStudents(),
-    sbGetAllBookings(),
-    sb.from("daily_operations").select("*, students(student_code)"),
-    sb.from("vehicle_daily_status").select("*"),
-    sb.from("attendance").select("*, students(student_code)"),
+    date ? sbGetBookingsForDate(date) : sbGetAllBookings().then((b) => b.filter((x) => x.bookingStatus === "Booked")),
+    date
+      ? sbGetDailyOperationsForDate(date)
+      : getSupabaseAdmin()
+          .from("daily_operations")
+          .select("op_date, default_vehicle_code, operational_vehicle_code, clubbed, changed_by, changed_at, reason, students(student_code)")
+          .then((res) =>
+            (res.data || []).map((r: any) => ({
+              date: r.op_date,
+              studentId: r.students?.student_code || "",
+              defaultVehicleId: r.default_vehicle_code || "",
+              operationalVehicleId: r.operational_vehicle_code || "",
+              clubbed: Boolean(r.clubbed),
+              changedBy: r.changed_by || "",
+              changedAt: r.changed_at,
+              reason: r.reason || "",
+            }))
+          ),
+    date
+      ? sbGetVehicleStatusForDate(date)
+      : getSupabaseAdmin()
+          .from("vehicle_daily_status")
+          .select("status_date, vehicle_code, status, reason, updated_by, updated_at")
+          .then((res) =>
+            (res.data || []).map((r: any) => ({
+              date: r.status_date,
+              vehicleId: r.vehicle_code,
+              status: r.status,
+              reason: r.reason || "",
+              updatedBy: r.updated_by || "",
+              updatedAt: r.updated_at,
+            }))
+          ),
+    date ? sbGetAttendanceForDate(date) : Promise.resolve([] as AttendanceRecord[]),
   ]);
 
+  return { vehicles, students, bookings, dailyOps, vehicleStatuses, attendance };
+}
+
+export async function sbGetMonthlyReportBundle() {
+  const sb = getSupabaseAdmin();
+  const [base, attRes, clubbing] = await Promise.all([
+    sbGetDailyDashboardBundle(),
+    sb
+      .from("attendance")
+      .select("attendance_code, attendance_date, student_name, default_vehicle_code, operational_vehicle_code, vehicle_code, marked_by_user_id, status, absence_reason, updated_at, students(student_code)"),
+    sb
+      .from("clubbing_history")
+      .select("club_date, student_name, from_vehicle_code, to_vehicle_code, changed_by, created_at, reason, students(student_code)"),
+  ]);
   return {
-    vehicles,
-    students,
-    bookings: bookings.filter((b) => b.bookingStatus === "Booked"),
-    dailyOps: (dailyOps.data || []).map((r: any) => ({
-      date: r.op_date,
-      studentId: r.students?.student_code || "",
-      defaultVehicleId: r.default_vehicle_code || "",
-      operationalVehicleId: r.operational_vehicle_code || "",
-      clubbed: Boolean(r.clubbed),
-      changedBy: r.changed_by || "",
-      changedAt: r.changed_at,
-      reason: r.reason || "",
-    })),
-    vehicleStatuses: (vehicleStatuses.data || []).map((r: any) => ({
-      date: r.status_date,
-      vehicleId: r.vehicle_code,
-      status: r.status,
-      reason: r.reason || "",
-      updatedBy: r.updated_by || "",
-      updatedAt: r.updated_at,
-    })),
-    attendance: (attendance.data || []).map((r: any) => ({
+    ...base,
+    attendance: (attRes.data || []).map((r: any) => ({
       attendanceId: r.attendance_code,
       date: r.attendance_date,
       studentId: r.students?.student_code || "",
@@ -691,17 +813,6 @@ export async function sbGetDailyDashboardBundle() {
       absenceReason: r.absence_reason || "",
       timestamp: r.updated_at,
     })),
-  };
-}
-
-export async function sbGetMonthlyReportBundle() {
-  const sb = getSupabaseAdmin();
-  const [base, clubbing] = await Promise.all([
-    sbGetDailyDashboardBundle(),
-    sb.from("clubbing_history").select("*, students(student_code)"),
-  ]);
-  return {
-    ...base,
     clubbingHistory: (clubbing.data || []).map((r: any) => ({
       date: r.club_date,
       studentId: r.students?.student_code || "",

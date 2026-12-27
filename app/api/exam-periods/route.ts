@@ -3,7 +3,7 @@ import { z } from "zod";
 import { requireRole, requireSession } from "@/lib/apiAuth";
 import { evaluateDateAvailability } from "@/lib/calendarService";
 import { listDateRange } from "@/lib/dateUtils";
-import { findExistingBooking } from "@/lib/repository";
+import { getExistingBookingDates } from "@/lib/repository";
 import {
   dbAddSaitmAudit,
   dbCreateExamPeriod,
@@ -12,6 +12,8 @@ import {
   dbUpdateExamPeriod,
 } from "@/lib/supabaseSaitmStore";
 
+/** GET /api/exam-periods — eliminates N+1 per-date booking lookups using a
+ * single batched .in("travel_date", allDates) query. */
 export async function GET() {
   const session = await requireSession();
   if (session instanceof NextResponse) return session;
@@ -19,24 +21,29 @@ export async function GET() {
   const periods = await dbListExamPeriods();
   if (session.user.role === "student" && session.user.studentId) {
     const active = periods.filter((p) => p.active);
-    const enriched = await Promise.all(
-      active.map(async (p) => {
-        const dates = listDateRange(p.startDate, p.endDate);
-        const calendar = await Promise.all(
-          dates.map(async (date) => {
-            const avail = await evaluateDateAvailability(date);
-            const existing = await findExistingBooking(session.user.studentId, date);
-            return {
-              date,
-              available: avail.available,
-              reason: avail.reason,
-              alreadyBooked: !!existing,
-            };
-          })
-        );
-        return { ...p, calendar };
-      })
+    if (active.length === 0) return NextResponse.json({ examPeriods: [] });
+
+    const allDates = Array.from(
+      new Set(active.flatMap((p) => listDateRange(p.startDate, p.endDate)))
     );
+    const [existingSet, availResults] = await Promise.all([
+      getExistingBookingDates(session.user.studentId, allDates),
+      Promise.all(allDates.map((d) => evaluateDateAvailability(d))),
+    ]);
+    const availMap = new Map(availResults.map((a) => [a.date, a]));
+
+    const enriched = active.map((p) => ({
+      ...p,
+      calendar: listDateRange(p.startDate, p.endDate).map((date) => {
+        const av = availMap.get(date);
+        return {
+          date,
+          available: Boolean(av?.available),
+          reason: av?.reason || "",
+          alreadyBooked: existingSet.has(date),
+        };
+      }),
+    }));
     return NextResponse.json({ examPeriods: enriched });
   }
 
