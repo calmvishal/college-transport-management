@@ -9,7 +9,7 @@
  *
  * Usage:
  *   1. Run supabase/migrations/001_saitm_schema.sql and 002_rls_policies.sql in Supabase SQL Editor.
- *   2. Add NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY to .env.local.
+ *   2. Add SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY to .env.local.
  *   3. Run: npm run sync:supabase
  */
 import { createClient } from "@supabase/supabase-js";
@@ -34,12 +34,10 @@ function readTable(db: any, name: string): Record<string, string>[] {
 }
 
 async function main() {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
+  const supabaseUrl = process.env.SUPABASE_URL;
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!supabaseUrl || !serviceKey) {
-    throw new Error(
-      "Missing NEXT_PUBLIC_SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY in .env.local."
-    );
+    throw new Error("Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY in .env.local.");
   }
 
   const mockPath = path.resolve(process.cwd(), ".local-mock-db.json");

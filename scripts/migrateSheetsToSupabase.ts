@@ -9,7 +9,7 @@
  *
  * Usage:
  *   Ensure .env.local contains BOTH Google Sheets creds and:
- *     NEXT_PUBLIC_SUPABASE_URL=...
+ *     SUPABASE_URL=...
  *     SUPABASE_SERVICE_ROLE_KEY=...
  *   Then run:
  *     npx ts-node --project tsconfig.scripts.json scripts/migrateSheetsToSupabase.ts
@@ -39,14 +39,14 @@ async function main() {
   const spreadsheetId = process.env.GOOGLE_SHEETS_SPREADSHEET_ID;
   const email = process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL;
   const key = (process.env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY || "").replace(/\\n/g, "\n");
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
+  const supabaseUrl = process.env.SUPABASE_URL;
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
   if (!spreadsheetId || !email || !key) {
     throw new Error("Missing Google Sheets credentials in .env.local.");
   }
   if (!supabaseUrl || !serviceKey) {
-    throw new Error("Missing NEXT_PUBLIC_SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY in .env.local.");
+    throw new Error("Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY in .env.local.");
   }
 
   const auth = new google.auth.JWT({

@@ -15,12 +15,12 @@ In Supabase Dashboard → **SQL Editor → New Query**:
 
 ## Step 3 — Connect Localhost to Supabase
 In Supabase Dashboard → **Project Settings → API**, copy:
-- **Project URL** → `NEXT_PUBLIC_SUPABASE_URL`
+- **Project URL** → `SUPABASE_URL`
 - **service_role (secret)** key → `SUPABASE_SERVICE_ROLE_KEY` *(NEVER expose this with `NEXT_PUBLIC_`!)*
 
 Add them to `college-transport/.env.local`:
 ```env
-NEXT_PUBLIC_SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co
+SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co
 SUPABASE_SERVICE_ROLE_KEY=your_service_role_key_here
 ```
 
@@ -52,7 +52,7 @@ git push origin main
 
 ## Step 7 — Deploy on Vercel
 In Vercel → **Project → Settings → Environment Variables**, add:
-- `NEXT_PUBLIC_SUPABASE_URL`
+- `SUPABASE_URL`
 - `SUPABASE_SERVICE_ROLE_KEY`
 - `NEXTAUTH_SECRET` (generate a fresh secret for production)
 - `NEXTAUTH_URL` = `https://your-production-domain.vercel.app`

@@ -3,12 +3,12 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
 /**
  * Server-only Supabase admin client.
- * Uses SUPABASE_SERVICE_ROLE_KEY exclusively inside API routes / Server
- * Components. The `server-only` import guarantees this module can never be
- * bundled into client-side JavaScript.
+ * Uses SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY exclusively inside API
+ * routes / Server Components. The `server-only` import guarantees this module
+ * can never be bundled into client-side JavaScript.
  *
- * Automatically activates when NEXT_PUBLIC_SUPABASE_URL and
- * SUPABASE_SERVICE_ROLE_KEY are configured and USE_LOCAL_MOCK !== "true".
+ * Automatically activates when SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY
+ * are configured and USE_LOCAL_MOCK !== "true".
  */
 
 let cachedClient: SupabaseClient | null = null;
@@ -16,19 +16,16 @@ let cachedClient: SupabaseClient | null = null;
 export function isSupabaseEnabled(): boolean {
   if (process.env.USE_LOCAL_MOCK === "true") return false;
   if (process.env.DATA_BACKEND === "sheets") return false;
-  return !!(
-    (process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL) &&
-    process.env.SUPABASE_SERVICE_ROLE_KEY
-  );
+  return !!(process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY);
 }
 
 export function getSupabaseAdmin(): SupabaseClient {
   if (cachedClient) return cachedClient;
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
+  const url = process.env.SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) {
     throw new Error(
-      "Missing Supabase environment variables. Set NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY."
+      "Missing Supabase environment variables. Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY."
     );
   }
   cachedClient = createClient(url, key, {
