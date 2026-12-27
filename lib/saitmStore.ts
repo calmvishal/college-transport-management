@@ -605,6 +605,16 @@ export function updateExamPeriod(
   return { ...p };
 }
 
+export function deleteExamPeriod(examPeriodId: string): boolean {
+  const s = loadState();
+  const prevLen = s.examPeriods.length;
+  s.examPeriods = s.examPeriods.filter((x) => x.examPeriodId !== examPeriodId);
+  s.examPeriodBookings = s.examPeriodBookings.filter((b) => b.examPeriodId !== examPeriodId);
+  if (s.examPeriods.length === prevLen) return false;
+  saveState(s);
+  return true;
+}
+
 export function recordExamPeriodBooking(
   examPeriodId: string,
   studentId: string,

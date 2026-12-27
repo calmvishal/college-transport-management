@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useState } from "react";
 import NavBar from "@/components/NavBar";
 import SaveChangesBar from "@/components/SaveChangesBar";
+import ConfirmDialog from "@/components/ConfirmDialog";
 import { useToast } from "@/components/ToastProvider";
-import { todayKey, addDays } from "@/lib/dateUtils";
+import { todayKey, addDays, formatShortDate } from "@/lib/dateUtils";
 
 interface ExamPeriod {
   examPeriodId: string;
@@ -25,6 +26,32 @@ export default function ExamPeriodsPage() {
   const [endDate, setEndDate] = useState(addDays(todayKey(), 10));
   const [description, setDescription] = useState("");
   const [saving, setSaving] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<ExamPeriod | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  async function confirmDelete() {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      const res = await fetch("/api/exam-periods", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ examPeriodId: deleteTarget.examPeriodId }),
+      });
+      if (res.ok) {
+        showToast(`Deleted "${deleteTarget.name}".`, "success");
+        setDeleteTarget(null);
+        await load();
+      } else {
+        const err = await res.json().catch(() => ({}));
+        showToast(err.error || "Failed to delete exam period.", "error");
+      }
+    } catch {
+      showToast("Network error while deleting exam period.", "error");
+    } finally {
+      setDeleting(false);
+    }
+  }
 
   const load = useCallback(async () => {
     const res = await fetch("/api/exam-periods");
@@ -166,16 +193,26 @@ export default function ExamPeriodsPage() {
                       )}
                     </div>
                     <div className="text-xs text-slate-600">
-                      {p.startDate} to {p.endDate} · Exam Bookings: {p.bookingCount || 0}
+                      {formatShortDate(p.startDate)} – {formatShortDate(p.endDate)} · Exam Bookings:{" "}
+                      {p.bookingCount || 0}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => toggleActiveDraft(p)}
-                    className="btn-secondary text-xs"
-                  >
-                    {curActive ? "Deactivate" : "Activate"}
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => toggleActiveDraft(p)}
+                      className="btn-secondary text-xs"
+                    >
+                      {curActive ? "Deactivate" : "Activate"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeleteTarget(p)}
+                      className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-100"
+                    >
+                      Delete
+                    </button>
+                  </div>
                 </div>
               );
             })
@@ -187,6 +224,18 @@ export default function ExamPeriodsPage() {
           saving={saving}
           onSave={saveChanges}
           onDiscard={() => setDraftActive({})}
+        />
+
+        <ConfirmDialog
+          open={!!deleteTarget}
+          title="Delete Exam Period"
+          message={`Delete "${deleteTarget?.name}" (${
+            deleteTarget ? `${formatShortDate(deleteTarget.startDate)} – ${formatShortDate(deleteTarget.endDate)}` : ""
+          })? Existing confirmed student bookings will remain preserved.`}
+          confirmLabel="Delete"
+          onConfirm={confirmDelete}
+          onCancel={() => setDeleteTarget(null)}
+          loading={deleting}
         />
       </main>
     </div>

@@ -881,6 +881,17 @@ export async function dbUpdateExamPeriod(
   };
 }
 
+export async function dbDeleteExamPeriod(examPeriodId: string): Promise<boolean> {
+  if (!isSupabaseEnabled()) return localStore.deleteExamPeriod(examPeriodId);
+  const sb = getSupabaseAdmin();
+  const { error, count } = await sb
+    .from("exam_periods")
+    .delete({ count: "exact" })
+    .eq("id", examPeriodId);
+  if (error) throw error;
+  return (count || 0) > 0;
+}
+
 export async function dbRecordExamPeriodBooking(
   examPeriodId: string,
   studentCode: string,

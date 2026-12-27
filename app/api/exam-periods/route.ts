@@ -7,6 +7,7 @@ import { getExistingBookingDates } from "@/lib/repository";
 import {
   dbAddSaitmAudit,
   dbCreateExamPeriod,
+  dbDeleteExamPeriod,
   dbListExamPeriodBookings,
   dbListExamPeriods,
   dbUpdateExamPeriod,
@@ -123,4 +124,34 @@ export async function PATCH(req: Request) {
     JSON.stringify(patch)
   );
   return NextResponse.json({ success: true, examPeriod: updated });
+}
+
+const deleteSchema = z.object({
+  examPeriodId: z.string().min(1),
+});
+
+export async function DELETE(req: Request) {
+  const session = await requireRole(["incharge"]);
+  if (session instanceof NextResponse) return session;
+
+  const body = await req.json().catch(() => null);
+  const parsed = deleteSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json({ error: "examPeriodId is required." }, { status: 400 });
+  }
+
+  const ok = await dbDeleteExamPeriod(parsed.data.examPeriodId);
+  if (!ok) {
+    return NextResponse.json({ error: "Exam period not found." }, { status: 404 });
+  }
+
+  await dbAddSaitmAudit(
+    session.user.name || session.user.id,
+    "DELETE",
+    "ExamPeriod",
+    parsed.data.examPeriodId,
+    "",
+    "Deleted exam period"
+  );
+  return NextResponse.json({ success: true });
 }
