@@ -1,20 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useSession } from "next-auth/react";
 import NavBar from "@/components/NavBar";
+import InstallAppCard from "@/components/InstallAppCard";
 import { useToast } from "@/components/ToastProvider";
-
-function urlBase64ToUint8Array(base64String: string): Uint8Array {
-  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
-  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
-  const rawData = window.atob(base64);
-  const outputArray = new Uint8Array(rawData.length);
-  for (let i = 0; i < rawData.length; ++i) {
-    outputArray[i] = rawData.charCodeAt(i);
-  }
-  return outputArray;
-}
 
 export default function ProfilePage() {
   const { data: session, update } = useSession();
@@ -23,20 +13,6 @@ export default function ProfilePage() {
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [saving, setSaving] = useState(false);
-
-  const [pushState, setPushState] = useState<{
-    configured: boolean;
-    vapidPublicKey: string | null;
-    subscribed: boolean;
-  } | null>(null);
-  const [pushBusy, setPushBusy] = useState(false);
-
-  useEffect(() => {
-    fetch("/api/notifications/subscribe")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => setPushState(d))
-      .catch(() => {});
-  }, []);
 
   async function handlePasswordSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -63,41 +39,11 @@ export default function ProfilePage() {
     setSaving(false);
   }
 
-  async function enablePush() {
-    if (!pushState?.vapidPublicKey) return;
-    setPushBusy(true);
-    try {
-      const perm = await Notification.requestPermission();
-      if (perm !== "granted") {
-        showToast("Notification permission was denied.", "error");
-        setPushBusy(false);
-        return;
-      }
-      const reg = await navigator.serviceWorker.ready;
-      const sub = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(pushState.vapidPublicKey) as unknown as BufferSource,
-      });
-      const res = await fetch("/api/notifications/subscribe", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(sub.toJSON()),
-      });
-      if (res.ok) {
-        setPushState((s) => (s ? { ...s, subscribed: true } : s));
-        showToast("7 PM IST reminders enabled.", "success");
-      }
-    } catch (err: any) {
-      showToast(err?.message || "Could not enable push notifications.", "error");
-    }
-    setPushBusy(false);
-  }
-
   return (
     <div>
       <NavBar />
       <main className="mx-auto max-w-2xl space-y-5 px-4 py-6">
-        <h1 className="section-title">Account & Settings</h1>
+        <h1 className="section-title">Account & App</h1>
 
         {session?.user?.forcePasswordChange && (
           <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
@@ -167,35 +113,8 @@ export default function ProfilePage() {
           </form>
         </div>
 
-        {/* Push Notifications (shown cleanly when active) */}
-        {pushState?.configured && (
-          <div className="card space-y-3">
-            <h2 className="text-base font-bold text-brand-800">
-              Daily 7:00 PM IST Booking Reminders
-            </h2>
-            {pushState.subscribed ? (
-              <p className="rounded-lg bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700">
-                Reminders are enabled on this device.
-              </p>
-            ) : (
-              <button type="button" onClick={enablePush} disabled={pushBusy} className="btn-primary">
-                {pushBusy ? "Enabling…" : "Enable 7 PM Reminders"}
-              </button>
-            )}
-          </div>
-        )}
-
-        {/* Android App (PWA) Install */}
-        <div className="card space-y-2">
-          <h2 className="text-base font-bold text-brand-800">
-            Install on Android Phone
-          </h2>
-          <ol className="list-decimal space-y-1 pl-4 text-xs text-slate-600">
-            <li>Open this site in <strong>Google Chrome</strong> on your Android phone.</li>
-            <li>Tap the <strong>⋮ Menu</strong> button at the top-right corner.</li>
-            <li>Tap <strong>Install app</strong> or <strong>Add to Home screen</strong>.</li>
-          </ol>
-        </div>
+        {/* Download / Add to Home Screen (Android & iOS) */}
+        <InstallAppCard />
       </main>
     </div>
   );

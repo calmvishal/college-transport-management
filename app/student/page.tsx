@@ -264,13 +264,13 @@ export default function StudentPage() {
           )}
         </div>
 
-        {/* Quick Links: Notifications & Android Install */}
+        {/* Quick Links: Account & App Install */}
         <div className="flex flex-wrap gap-2">
           <Link href="/profile" className="btn-secondary flex-1 text-xs">
-            Notification Settings & Password
+            Account & Password
           </Link>
-          <Link href="/profile" className="btn-secondary flex-1 text-xs">
-            Install Android App (PWA)
+          <Link href="/profile" className="btn-primary flex-1 text-xs">
+            Add App to Home Screen
           </Link>
         </div>
       </main>
