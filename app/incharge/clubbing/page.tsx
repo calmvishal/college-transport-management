@@ -59,6 +59,12 @@ export default function ClubbingPage() {
   );
 
   const destinationVehicle = vehicles.find((v) => v.vehicleId === toVehicleId);
+  const vehicleNameById = useMemo(
+    () => new Map(vehicles.map((v) => [v.vehicleId, v.vehicleNumber])),
+    [vehicles]
+  );
+  const vehicleLabel = (id: string | null) =>
+    id ? vehicleNameById.get(id) || id : "-";
 
   function toggle(studentId: string) {
     setSelected((prev) => {
@@ -184,7 +190,7 @@ export default function ClubbingPage() {
                             />
                           </td>
                           <td>{s.studentName}</td>
-                          <td>{s.defaultVehicleId}</td>
+                          <td>{vehicleLabel(s.defaultVehicleId)}</td>
                         </tr>
                       ))}
                       {candidateStudents.length === 0 && (

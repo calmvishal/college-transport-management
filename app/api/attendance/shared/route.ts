@@ -8,6 +8,7 @@ import {
   createBooking,
   findExistingBooking,
   getAllStudents,
+  getAllVehicles,
   getAttendanceForDate,
   getBookingsForDate,
   getDailyOperationsForDate,
@@ -71,9 +72,10 @@ export async function GET(req: Request) {
   const canView = auth.allowed || (session.user.role === "driver" && session.user.route === routeCode);
   if (!canView) return NextResponse.json({ error: auth.reason }, { status: 403 });
 
-  const [students, bookings, dailyOps, vehicleStatuses, attendance, stops, routes, notes, meta] =
+  const [students, vehicles, bookings, dailyOps, vehicleStatuses, attendance, stops, routes, notes, meta] =
     await Promise.all([
       getAllStudents(),
+      getAllVehicles(),
       getBookingsForDate(date),
       getDailyOperationsForDate(date),
       getVehicleStatusForDate(date),
@@ -83,6 +85,8 @@ export async function GET(req: Request) {
       dbListAttendanceNotesForDate(date, routeCode),
       dbGetAllStudentMeta(),
     ]);
+
+  const vehicleNameById = new Map(vehicles.map((v) => [v.vehicleId, v.vehicleNumber]));
 
   const routeStudents = students.filter((s) => s.route === routeCode && s.status === "Active");
   const vehicleSentMap = buildVehicleSentMap(vehicleStatuses);
@@ -101,7 +105,13 @@ export async function GET(req: Request) {
     stops,
     studentMeta: meta,
     notes,
-  });
+  }).map((row) => ({
+    ...row,
+    defaultVehicleNumber: vehicleNameById.get(row.defaultVehicleId) || row.defaultVehicleId,
+    operationalVehicleNumber: row.operationalVehicleId
+      ? vehicleNameById.get(row.operationalVehicleId) || row.operationalVehicleId
+      : null,
+  }));
 
   const bookedIds = new Set(ordered.map((v) => v.studentId));
   const summary = {

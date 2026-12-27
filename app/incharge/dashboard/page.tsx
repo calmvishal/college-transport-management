@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useMemo } from "react";
 import NavBar from "@/components/NavBar";
 import DateNav from "@/components/DateNav";
 import StatusBadge from "@/components/StatusBadge";
@@ -86,6 +86,13 @@ export default function InchargeDailyDashboard() {
   const totalAbsent = summary
     ? summary.studentsAbsentStudent + summary.studentsAbsentVehicleNotSent
     : 0;
+
+  const vehicleNameById = useMemo(
+    () => new Map(vehicles.map((v) => [v.vehicleId, v.vehicleNumber])),
+    [vehicles]
+  );
+  const vehicleLabel = (id: string | null) =>
+    id ? vehicleNameById.get(id) || id : "-";
 
   function setStatusDraft(v: VehicleView, status: "Sent" | "Not Sent") {
     setDraftStatuses((prev) => {
@@ -293,8 +300,8 @@ export default function InchargeDailyDashboard() {
                       {students.map((s) => (
                         <tr key={s.studentId}>
                           <td>{s.studentName}</td>
-                          <td>{s.defaultVehicleId}</td>
-                          <td>{s.operationalVehicleId || "-"}</td>
+                          <td>{vehicleLabel(s.defaultVehicleId)}</td>
+                          <td>{vehicleLabel(s.operationalVehicleId)}</td>
                           <td>
                             <StatusBadge status={s.booked ? "Booked" : "Not Booked"} />
                           </td>

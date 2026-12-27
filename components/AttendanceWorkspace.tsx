@@ -15,6 +15,8 @@ interface RosterRow {
   studentName: string;
   defaultVehicleId: string;
   operationalVehicleId: string | null;
+  defaultVehicleNumber?: string;
+  operationalVehicleNumber?: string | null;
   attendance: string;
   pickupStopId?: string;
   pickupStopName?: string;
@@ -102,7 +104,11 @@ const AttendanceStudentRow = memo(function AttendanceStudentRow({
             )}
           </div>
           <div className="text-[11px] text-slate-500">
-            {row.studentId} · Bus: {row.operationalVehicleId || row.defaultVehicleId}
+            {row.studentId} · Bus:{" "}
+            {row.operationalVehicleNumber ||
+              row.defaultVehicleNumber ||
+              row.operationalVehicleId ||
+              row.defaultVehicleId}
             {notSent && " · Vehicle Not Sent"}
           </div>
         </div>
