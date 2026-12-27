@@ -30,6 +30,7 @@ interface UnbookedStudent {
   studentId: string;
   name: string;
   defaultVehicleId: string;
+  defaultVehicleNumber?: string;
 }
 
 export interface AttendanceMeta {
@@ -221,7 +222,9 @@ export default function AttendanceWorkspace({
   const [marks, setMarks] = useState<Record<string, "Present" | "Absent - Student">>({});
   const [notes, setNotes] = useState<Record<string, NoteEntry>>({});
   const [openNoteFor, setOpenNoteFor] = useState<string | null>(null);
-  const [manualStudentId, setManualStudentId] = useState("");
+  const [showUnbookedPanel, setShowUnbookedPanel] = useState(false);
+  const [unbookedSearch, setUnbookedSearch] = useState("");
+  const [selectedUnbooked, setSelectedUnbooked] = useState<Set<string>>(new Set());
   const [whatsappPreview, setWhatsappPreview] = useState<{ text: string; url: string } | null>(null);
 
   const load = useCallback(async () => {
@@ -250,6 +253,7 @@ export default function AttendanceWorkspace({
       });
       setMarks(nextMarks);
       setNotes(nextNotes);
+      setSelectedUnbooked(new Set());
     } else {
       const err = await res.json().catch(() => ({}));
       showToast(err.error || "Unable to load attendance.", "error");
@@ -305,22 +309,65 @@ export default function AttendanceWorkspace({
     return groups;
   }, [data]);
 
-  async function saveAttendance(openWhatsApp = false, addStudentId?: string) {
+  const filteredUnbooked = useMemo(() => {
+    if (!data) return [];
+    const q = unbookedSearch.trim().toLowerCase();
+    return data.unbookedStudents.filter((s) => {
+      if (!q) return true;
+      return (
+        s.name.toLowerCase().includes(q) ||
+        s.studentId.toLowerCase().includes(q)
+      );
+    });
+  }, [data, unbookedSearch]);
+
+  const allShownUnbookedSelected =
+    filteredUnbooked.length > 0 &&
+    filteredUnbooked.every((s) => selectedUnbooked.has(s.studentId));
+
+  function toggleUnbooked(studentId: string) {
+    setSelectedUnbooked((prev) => {
+      const next = new Set(prev);
+      if (next.has(studentId)) next.delete(studentId);
+      else next.add(studentId);
+      return next;
+    });
+  }
+
+  function toggleSelectAllUnbooked() {
+    setSelectedUnbooked((prev) => {
+      const next = new Set(prev);
+      if (allShownUnbookedSelected) {
+        for (const s of filteredUnbooked) next.delete(s.studentId);
+      } else {
+        for (const s of filteredUnbooked) next.add(s.studentId);
+      }
+      return next;
+    });
+  }
+
+  async function saveAttendance(openWhatsApp = false, addStudentIds: string[] = []) {
     if (!data) return;
     setSaving(true);
+    const existingMarks = data.roster.map((r) => ({
+      studentId: r.studentId,
+      status: marks[r.studentId] || "Present",
+    }));
+    const existingSet = new Set(existingMarks.map((m) => m.studentId));
+    const addedMarks = addStudentIds
+      .filter((id) => !existingSet.has(id))
+      .map((studentId) => ({ studentId, status: "Present" as const }));
+
     const payload = {
       date: data.date,
       routeCode: data.routeCode,
-      marks: data.roster.map((r) => ({
-        studentId: r.studentId,
-        status: marks[r.studentId] || "Present",
-      })),
+      marks: [...existingMarks, ...addedMarks],
       notes: Object.entries(notes).map(([studentId, n]) => ({
         studentId,
         noteType: n.noteType,
         noteText: n.noteText,
       })),
-      manualAddStudentIds: addStudentId ? [addStudentId] : [],
+      manualAddStudentIds: addStudentIds,
     };
 
     const res = await fetch("/api/attendance/shared", {
@@ -335,7 +382,14 @@ export default function AttendanceWorkspace({
       return;
     }
 
-    showToast("Attendance saved.", "success");
+    if (addStudentIds.length > 0) {
+      const added = out.addedCount ?? addStudentIds.length;
+      showToast(`Added ${added} unbooked student(s) as Present.`, "success");
+      setUnbookedSearch("");
+      setSelectedUnbooked(new Set());
+    } else {
+      showToast("Attendance saved.", "success");
+    }
     await load();
 
     if (openWhatsApp) {
@@ -409,34 +463,108 @@ export default function AttendanceWorkspace({
             </div>
           </div>
 
-          {/* Manual Add eligible student */}
+          {/* Multi-select Add unbooked students as Present */}
           {data.canEdit && data.unbookedStudents.length > 0 && (
-            <div className="card flex flex-col gap-2 sm:flex-row sm:items-center">
-              <span className="text-xs font-medium text-slate-600">Add unbooked student manually:</span>
-              <select
-                className="input-field sm:max-w-xs"
-                value={manualStudentId}
-                onChange={(e) => setManualStudentId(e.target.value)}
-              >
-                <option value="">Select student…</option>
-                {data.unbookedStudents.map((s) => (
-                  <option key={s.studentId} value={s.studentId}>
-                    {s.name} ({s.studentId})
-                  </option>
-                ))}
-              </select>
+            <div className="card space-y-3 border-brand-200">
               <button
                 type="button"
-                className="btn-secondary"
-                disabled={!manualStudentId || saving}
-                onClick={async () => {
-                  const id = manualStudentId;
-                  setManualStudentId("");
-                  await saveAttendance(false, id);
-                }}
+                className="flex w-full items-center justify-between text-left"
+                onClick={() => setShowUnbookedPanel((v) => !v)}
               >
-                + Add to Today
+                <div>
+                  <span className="text-sm font-bold text-brand-800">
+                    Add Unbooked Students as Present
+                  </span>
+                  <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                    {data.unbookedStudents.length} unbooked
+                  </span>
+                </div>
+                <span className="text-xs font-semibold text-brand-600">
+                  {showUnbookedPanel ? "Hide" : "Select Students"}
+                </span>
               </button>
+
+              {showUnbookedPanel && (
+                <div className="space-y-2.5 border-t border-stone-100 pt-3">
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                    <input
+                      type="text"
+                      className="input-field sm:max-w-xs"
+                      placeholder="Search unbooked student by name or ID…"
+                      value={unbookedSearch}
+                      onChange={(e) => setUnbookedSearch(e.target.value)}
+                    />
+                    <div className="flex items-center gap-3 text-xs">
+                      <button
+                        type="button"
+                        className="font-semibold text-brand-600 hover:underline"
+                        onClick={toggleSelectAllUnbooked}
+                      >
+                        {allShownUnbookedSelected ? "Unselect all shown" : "Select all shown"}
+                      </button>
+                      {selectedUnbooked.size > 0 && (
+                        <button
+                          type="button"
+                          className="font-medium text-slate-500 hover:underline"
+                          onClick={() => setSelectedUnbooked(new Set())}
+                        >
+                          Clear ({selectedUnbooked.size})
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="max-h-60 divide-y divide-stone-100 overflow-y-auto rounded-lg border border-stone-200 bg-white">
+                    {filteredUnbooked.map((s) => {
+                      const checked = selectedUnbooked.has(s.studentId);
+                      return (
+                        <label
+                          key={s.studentId}
+                          className={`flex cursor-pointer items-center justify-between gap-3 px-3 py-2.5 text-sm transition ${
+                            checked ? "bg-emerald-50/70" : "hover:bg-stone-50"
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5">
+                            <input
+                              type="checkbox"
+                              className="h-4 w-4 rounded border-stone-300 text-emerald-600 focus:ring-emerald-500"
+                              checked={checked}
+                              onChange={() => toggleUnbooked(s.studentId)}
+                            />
+                            <div>
+                              <div className="font-medium text-slate-900">{s.name}</div>
+                              <div className="text-[11px] text-slate-500">
+                                {s.studentId} · {s.defaultVehicleNumber || s.defaultVehicleId}
+                              </div>
+                            </div>
+                          </div>
+                          {checked && (
+                            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                              Will mark Present
+                            </span>
+                          )}
+                        </label>
+                      );
+                    })}
+                    {filteredUnbooked.length === 0 && (
+                      <div className="py-4 text-center text-xs text-slate-400">
+                        No unbooked students match &ldquo;{unbookedSearch}&rdquo;.
+                      </div>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    className="btn-primary w-full text-xs sm:w-auto"
+                    disabled={selectedUnbooked.size === 0 || saving}
+                    onClick={() => saveAttendance(false, Array.from(selectedUnbooked))}
+                  >
+                    {saving
+                      ? "Adding…"
+                      : `+ Add Selected as Present (${selectedUnbooked.size})`}
+                  </button>
+                </div>
+              )}
             </div>
           )}
 

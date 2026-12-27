@@ -690,6 +690,43 @@ export async function bulkCreateBookingsAndOps(
   return out;
 }
 
+export async function bulkCreateBookingsForDate(
+  date: string,
+  items: {
+    bookingId: string;
+    studentId: string;
+    defaultVehicleId: string;
+    reason: string;
+    changedBy: string;
+    timestamp: string;
+  }[]
+): Promise<string[]> {
+  if (isSupabaseEnabled()) return sbRepo.sbBulkCreateBookingsForDate(date, items);
+  const booked: string[] = [];
+  for (const it of items) {
+    await createBooking({
+      bookingId: it.bookingId,
+      travelDate: date,
+      studentId: it.studentId,
+      defaultVehicleId: it.defaultVehicleId,
+      bookingStatus: "Booked",
+      timestamp: it.timestamp,
+    });
+    await initDailyOperation({
+      date,
+      studentId: it.studentId,
+      defaultVehicleId: it.defaultVehicleId,
+      operationalVehicleId: it.defaultVehicleId,
+      clubbed: false,
+      changedBy: it.changedBy,
+      changedAt: it.timestamp,
+      reason: it.reason,
+    });
+    booked.push(it.studentId);
+  }
+  return booked;
+}
+
 export async function getDailyDashboardBundle(date?: string): Promise<{
   vehicles: VehicleRecord[];
   students: StudentRecord[];

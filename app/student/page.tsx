@@ -41,6 +41,8 @@ interface StudentStatus {
   vehicleStatus: "Sent" | "Not Sent" | null;
   attendance: string;
   holidayOnBookableDate: string | null;
+  isHoliday?: boolean;
+  holidayReason?: string;
   bookingWindow?: {
     config: {
       enabled: boolean;
@@ -225,8 +227,22 @@ export default function StudentPage() {
 
               <div className="flex items-center justify-between border-t border-stone-100 pt-3">
                 <span className="text-sm text-slate-600">Booking Status</span>
-                <StatusBadge status={status.booked ? "Booked" : "Not Booked"} />
+                <StatusBadge
+                  status={
+                    status.booked
+                      ? "Booked"
+                      : status.isHoliday
+                      ? "Holiday"
+                      : "Not Booked"
+                  }
+                />
               </div>
+
+              {!status.booked && status.isHoliday && !status.isBookableDay && status.holidayReason && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                  Holiday: {status.holidayReason}
+                </div>
+              )}
 
               {status.booked && (
                 <>

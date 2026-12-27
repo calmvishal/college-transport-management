@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireRole } from "@/lib/apiAuth";
-import { evaluateDateAvailability } from "@/lib/calendarService";
+import { evaluateDateWithHoliday } from "@/lib/calendarService";
 import { getBookingWindowStatus } from "@/lib/bookingWindow";
 import {
   findDailyOperation,
@@ -45,7 +45,7 @@ export async function GET(req: Request) {
     vehicles,
     vehicleStatuses,
     attendanceForDate,
-    availability,
+    calEval,
     meta,
     routes,
     stops,
@@ -58,7 +58,7 @@ export async function GET(req: Request) {
     getAllVehicles(),
     getVehicleStatusForDate(date),
     getAttendanceForDate(date),
-    evaluateDateAvailability(date),
+    evaluateDateWithHoliday(date),
     dbGetStudentMeta(studentId),
     dbListRoutes(),
     dbListStops(student.route),
@@ -66,6 +66,7 @@ export async function GET(req: Request) {
     dbGetCoordinatorRoutesForStudent(studentId),
     getBookingWindowStatus(),
   ]);
+  const { availability, isHoliday, holidayReason } = calEval;
 
   const routeObj = routes.find((r) => r.routeCode === student.route);
   const stop = meta.pickupStopId ? stops.find((s) => s.stopId === meta.pickupStopId) : undefined;
@@ -112,6 +113,8 @@ export async function GET(req: Request) {
     vehicleStatus: statusForOperationalVehicle,
     attendance,
     holidayOnBookableDate: !availability.available && isBookableDay ? availability.reason : null,
+    isHoliday,
+    holidayReason,
     availability,
     bookingWindow,
     activeExamPeriods,

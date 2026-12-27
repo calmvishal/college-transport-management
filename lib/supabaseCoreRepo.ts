@@ -473,6 +473,68 @@ export async function sbBulkCreateBookingsAndOps(
   }));
 }
 
+/** Batch-creates bookings + daily_operations for multiple students on one date
+ * in 3 queries total (student UUID lookup + bookings insert + ops upsert). */
+export async function sbBulkCreateBookingsForDate(
+  date: string,
+  items: {
+    bookingId: string;
+    studentId: string;
+    defaultVehicleId: string;
+    reason: string;
+    changedBy: string;
+    timestamp: string;
+  }[]
+): Promise<string[]> {
+  if (items.length === 0) return [];
+  const sb = getSupabaseAdmin();
+  const codes = items.map((it) => it.studentId);
+  const { data: studentRows, error: stErr } = await sb
+    .from("students")
+    .select("id, student_code, route_id")
+    .in("student_code", codes);
+  if (stErr) throw stErr;
+
+  const byCode = new Map((studentRows || []).map((r) => [r.student_code, r]));
+  const resolved = items
+    .map((it) => {
+      const st = byCode.get(it.studentId);
+      return st ? { it, st } : null;
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+
+  if (resolved.length === 0) return [];
+
+  const { error: bkErr } = await sb.from("bookings").insert(
+    resolved.map(({ it, st }) => ({
+      booking_code: it.bookingId,
+      travel_date: date,
+      student_id: st.id,
+      route_id: st.route_id,
+      default_vehicle_code: it.defaultVehicleId,
+      booking_status: "Booked",
+    }))
+  );
+  if (bkErr) throw bkErr;
+
+  const { error: opErr } = await sb.from("daily_operations").upsert(
+    resolved.map(({ it, st }) => ({
+      op_date: date,
+      student_id: st.id,
+      default_vehicle_code: it.defaultVehicleId,
+      operational_vehicle_code: it.defaultVehicleId,
+      clubbed: false,
+      changed_by: it.changedBy,
+      changed_at: it.timestamp,
+      reason: it.reason,
+    })),
+    { onConflict: "op_date,student_id" }
+  );
+  if (opErr) throw opErr;
+
+  return resolved.map(({ it }) => it.studentId);
+}
+
 // ============================================================================
 // DAILY OPERATIONS (CLUBBING)
 // ============================================================================

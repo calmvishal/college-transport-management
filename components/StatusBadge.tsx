@@ -6,6 +6,7 @@ const STYLES: Record<string, string> = {
   "Absent - Vehicle Not Sent": "bg-amber-100 text-amber-800",
   Booked: "bg-blue-100 text-blue-700",
   "Not Booked": "bg-slate-100 text-slate-500",
+  Holiday: "bg-amber-100 text-amber-800",
   Pending: "bg-slate-100 text-slate-500",
   Sent: "bg-emerald-100 text-emerald-700",
   "Not Sent": "bg-red-100 text-red-700",

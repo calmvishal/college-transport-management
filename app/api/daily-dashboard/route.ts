@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireRole } from "@/lib/apiAuth";
+import { evaluateDateWithHoliday } from "@/lib/calendarService";
 import { getDailyDashboardBundle } from "@/lib/repository";
 import {
   buildDailyDashboardSummary,
@@ -29,7 +30,10 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: "date must be yyyy-MM-dd." }, { status: 400 });
   }
 
-  const bundle = await getDailyDashboardBundle(date);
+  const [bundle, calEval] = await Promise.all([
+    getDailyDashboardBundle(date),
+    evaluateDateWithHoliday(date),
+  ]);
 
   // Scope to the incharge's authorized route.
   const vehicles = bundle.vehicles.filter((v) => v.route === session.user.route);
@@ -64,5 +68,9 @@ export async function GET(req: Request) {
     summary,
     vehicles: vehicleViews,
     students: studentViews,
+    holiday: {
+      isHoliday: calEval.isHoliday,
+      reason: calEval.holidayReason,
+    },
   });
 }

@@ -4,16 +4,14 @@ import { v4 as uuid } from "uuid";
 import { requireSession } from "@/lib/apiAuth";
 import { canDriverMarkAttendance, canStudentCoordinateRoute } from "@/lib/permissions";
 import {
+  bulkCreateBookingsForDate,
   bulkUpsertAttendance,
-  createBooking,
-  findExistingBooking,
   getAllStudents,
   getAllVehicles,
   getAttendanceForDate,
   getBookingsForDate,
   getDailyOperationsForDate,
   getVehicleStatusForDate,
-  initDailyOperation,
 } from "@/lib/repository";
 import {
   dbAddSaitmAudit,
@@ -127,7 +125,13 @@ export async function GET(req: Request) {
 
   const unbookedStudents = routeStudents
     .filter((s) => !bookedIds.has(s.studentId))
-    .map((s) => ({ studentId: s.studentId, name: s.name, defaultVehicleId: s.defaultVehicleId }));
+    .map((s) => ({
+      studentId: s.studentId,
+      name: s.name,
+      defaultVehicleId: s.defaultVehicleId,
+      defaultVehicleNumber: vehicleNameById.get(s.defaultVehicleId) || s.defaultVehicleId,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
 
   return NextResponse.json({
     date,
@@ -180,43 +184,58 @@ export async function POST(req: Request) {
   const auth = await authorizeRouteAccess(session, routeCode, date);
   if (!auth.allowed) return NextResponse.json({ error: auth.reason }, { status: 403 });
 
-  const students = await getAllStudents();
+  const [students, existingBookings] = await Promise.all([
+    getAllStudents(),
+    manualAddStudentIds.length > 0 ? getBookingsForDate(date) : Promise.resolve([]),
+  ]);
   const studentMap = new Map(students.filter((s) => s.route === routeCode).map((s) => [s.studentId, s]));
   const timestamp = new Date().toISOString();
   const actor = session.user.name || session.user.id;
 
-  for (const stuId of manualAddStudentIds) {
-    const stu = studentMap.get(stuId);
-    if (!stu) continue;
-    const existing = await findExistingBooking(stuId, date);
-    if (!existing) {
-      await createBooking({
+  const uniqueManualIds = Array.from(new Set(manualAddStudentIds));
+  const alreadyBookedSet = new Set(existingBookings.map((b) => b.studentId));
+  const manualItems = uniqueManualIds
+    .filter((stuId) => studentMap.has(stuId) && !alreadyBookedSet.has(stuId))
+    .map((stuId) => {
+      const stu = studentMap.get(stuId)!;
+      return {
         bookingId: uuid(),
-        travelDate: date,
         studentId: stuId,
         defaultVehicleId: stu.defaultVehicleId,
-        bookingStatus: "Booked",
-        timestamp,
-      });
-      await initDailyOperation({
-        date,
-        studentId: stuId,
-        defaultVehicleId: stu.defaultVehicleId,
-        operationalVehicleId: stu.defaultVehicleId,
-        clubbed: false,
+        reason: `Manually added during attendance (${auth.roleLabel})`,
         changedBy: actor,
-        changedAt: timestamp,
-        reason: "Manually added during attendance",
-      });
-      await dbAddSaitmAudit(actor, "MANUAL_ADD_ATTENDANCE", "Attendance", `${date}:${stuId}`, "", stu.name);
-    }
+        timestamp,
+      };
+    });
+
+  let addedIds: string[] = [];
+  if (manualItems.length > 0) {
+    addedIds = await bulkCreateBookingsForDate(date, manualItems);
+    await dbAddSaitmAudit(
+      actor,
+      "MANUAL_ADD_ATTENDANCE",
+      "Attendance",
+      `${date}:${routeCode}`,
+      "",
+      `${auth.roleLabel} added ${addedIds.length} unbooked student(s): ${addedIds.slice(0, 10).join(", ")}${
+        addedIds.length > 10 ? "…" : ""
+      }`
+    );
   }
 
   const dailyOps = await getDailyOperationsForDate(date);
   const opByStudent = new Map(dailyOps.map((o) => [o.studentId, o.operationalVehicleId]));
 
+  // Ensure any newly manually added student gets a Present mark even if not repeated in marks
+  const markMap = new Map(marks.map((m) => [m.studentId, m]));
+  for (const stuId of addedIds) {
+    if (!markMap.has(stuId)) {
+      markMap.set(stuId, { studentId: stuId, status: "Present", absenceReason: "" });
+    }
+  }
+
   // Single batched attendance upsert (was N x 2 sequential DB round trips!)
-  const attendanceBatch = marks
+  const attendanceBatch = Array.from(markMap.values())
     .map((m) => {
       const stu = studentMap.get(m.studentId);
       if (!stu) return null;
@@ -269,5 +288,5 @@ export async function POST(req: Request) {
     `${auth.roleLabel} saved ${savedCount} mark(s), ${notes.length} note(s)`
   );
 
-  return NextResponse.json({ success: true, savedCount });
+  return NextResponse.json({ success: true, savedCount, addedCount: addedIds.length });
 }

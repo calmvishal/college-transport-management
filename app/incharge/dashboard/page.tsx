@@ -59,11 +59,19 @@ export default function InchargeDailyDashboard() {
   const { showToast } = useToast();
   const [date, setDate] = useState(todayKey());
   const [summary, setSummary] = useState<Summary | null>(null);
+  const [holiday, setHoliday] = useState<{ isHoliday: boolean; reason: string }>({
+    isHoliday: false,
+    reason: "",
+  });
   const [vehicles, setVehicles] = useState<VehicleView[]>([]);
   const [students, setStudents] = useState<StudentView[]>([]);
   const [draftStatuses, setDraftStatuses] = useState<Record<string, StatusDraft>>({});
   const [loading, setLoading] = useState(true);
   const [showStudents, setShowStudents] = useState(false);
+  const [studentFilter, setStudentFilter] = useState<"all" | "unbooked" | "booked">("all");
+  const [studentSearch, setStudentSearch] = useState("");
+  const [selectedToBook, setSelectedToBook] = useState<Set<string>>(new Set());
+  const [bookingBusy, setBookingBusy] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
@@ -72,9 +80,11 @@ export default function InchargeDailyDashboard() {
     if (res.ok) {
       const data = await res.json();
       setSummary(data.summary);
+      setHoliday(data.holiday || { isHoliday: false, reason: "" });
       setVehicles(data.vehicles);
       setStudents(data.students);
       setDraftStatuses({});
+      setSelectedToBook(new Set());
     }
     setLoading(false);
   }, [date]);
@@ -93,6 +103,84 @@ export default function InchargeDailyDashboard() {
   );
   const vehicleLabel = (id: string | null) =>
     id ? vehicleNameById.get(id) || id : "-";
+
+  const unbookedCount = useMemo(
+    () => students.filter((s) => !s.booked).length,
+    [students]
+  );
+  const bookedCount = students.length - unbookedCount;
+
+  const filteredStudents = useMemo(() => {
+    const q = studentSearch.trim().toLowerCase();
+    return students
+      .filter((s) => {
+        if (studentFilter === "unbooked" && s.booked) return false;
+        if (studentFilter === "booked" && !s.booked) return false;
+        if (!q) return true;
+        return (
+          s.studentName.toLowerCase().includes(q) ||
+          s.studentId.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => a.studentName.localeCompare(b.studentName));
+  }, [students, studentFilter, studentSearch]);
+
+  const visibleUnbookedIds = useMemo(
+    () => filteredStudents.filter((s) => !s.booked).map((s) => s.studentId),
+    [filteredStudents]
+  );
+  const allVisibleUnbookedSelected =
+    visibleUnbookedIds.length > 0 &&
+    visibleUnbookedIds.every((id) => selectedToBook.has(id));
+
+  function toggleStudentToBook(studentId: string) {
+    setSelectedToBook((prev) => {
+      const next = new Set(prev);
+      if (next.has(studentId)) next.delete(studentId);
+      else next.add(studentId);
+      return next;
+    });
+  }
+
+  function toggleSelectAllUnbooked() {
+    setSelectedToBook((prev) => {
+      const next = new Set(prev);
+      if (allVisibleUnbookedSelected) {
+        for (const id of visibleUnbookedIds) next.delete(id);
+      } else {
+        for (const id of visibleUnbookedIds) next.add(id);
+      }
+      return next;
+    });
+  }
+
+  async function bookStudents(studentIds: string[]) {
+    if (studentIds.length === 0) return;
+    setBookingBusy(true);
+    try {
+      const res = await fetch("/api/incharge/bookings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ date, studentIds }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.success) {
+        showToast(
+          `Booked ${json.bookedCount} student(s) for ${date}${
+            json.skippedCount ? ` (${json.skippedCount} already booked)` : ""
+          }.`,
+          "success"
+        );
+        await load();
+      } else {
+        showToast(json.error || "Failed to book students.", "error");
+      }
+    } catch {
+      showToast("Network error while booking students.", "error");
+    } finally {
+      setBookingBusy(false);
+    }
+  }
 
   function setStatusDraft(v: VehicleView, status: "Sent" | "Not Sent") {
     setDraftStatuses((prev) => {
@@ -153,13 +241,36 @@ export default function InchargeDailyDashboard() {
           Select Sent / Not Sent statuses below and click <strong>Save Changes</strong> to apply.
         </p>
 
-        <div className="mt-4">
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
           <DateNav date={date} onChange={setDate} />
+          {!isPastDate(date) && !loading && unbookedCount > 0 && (
+            <button
+              type="button"
+              className="btn-primary text-xs"
+              onClick={() => {
+                setShowStudents(true);
+                setStudentFilter("unbooked");
+                setTimeout(() => {
+                  document
+                    .getElementById("student-daily-view")
+                    ?.scrollIntoView({ behavior: "smooth", block: "start" });
+                }, 50);
+              }}
+            >
+              Book Students ({unbookedCount} Unbooked)
+            </button>
+          )}
         </div>
 
         {isPastDate(date) && (
           <div className="mt-4 rounded-lg bg-stone-100 px-3 py-2 text-sm text-slate-600">
             You&apos;re viewing a past date. This view is read-only.
+          </div>
+        )}
+
+        {holiday.isHoliday && (
+          <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900">
+            Holiday — {holiday.reason || "Non-working day"}
           </div>
         )}
 
@@ -275,43 +386,179 @@ export default function InchargeDailyDashboard() {
               onDiscard={() => setDraftStatuses({})}
             />
 
-            <div className="card mt-6">
+            <div id="student-daily-view" className="card mt-6">
               <button
+                type="button"
                 className="flex w-full items-center justify-between text-left font-semibold text-brand-800"
                 onClick={() => setShowStudents((s) => !s)}
               >
-                Student-wise Daily View
+                <span>
+                  Student-wise Daily View{" "}
+                  <span className="ml-1 text-xs font-normal text-slate-500">
+                    ({bookedCount} booked · {unbookedCount} unbooked)
+                  </span>
+                </span>
                 <span className="text-sm text-slate-400">{showStudents ? "Hide" : "Show"}</span>
               </button>
 
               {showStudents && (
-                <div className="table-scroll mt-3">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Student</th>
-                        <th>Default Vehicle</th>
-                        <th>Operational Vehicle</th>
-                        <th>Booking</th>
-                        <th>Attendance</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {students.map((s) => (
-                        <tr key={s.studentId}>
-                          <td>{s.studentName}</td>
-                          <td>{vehicleLabel(s.defaultVehicleId)}</td>
-                          <td>{vehicleLabel(s.operationalVehicleId)}</td>
-                          <td>
-                            <StatusBadge status={s.booked ? "Booked" : "Not Booked"} />
-                          </td>
-                          <td>
-                            <StatusBadge status={s.attendance} />
-                          </td>
-                        </tr>
+                <div className="mt-4 space-y-3">
+                  {/* Filters & Search */}
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex flex-wrap gap-1.5">
+                      {(
+                        [
+                          ["all", `All (${students.length})`],
+                          ["unbooked", `Unbooked (${unbookedCount})`],
+                          ["booked", `Booked (${bookedCount})`],
+                        ] as const
+                      ).map(([key, label]) => (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => setStudentFilter(key)}
+                          className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                            studentFilter === key
+                              ? "border-brand-600 bg-brand-600 text-white"
+                              : "border-stone-300 bg-white text-slate-700 hover:bg-brand-50"
+                          }`}
+                        >
+                          {label}
+                        </button>
                       ))}
-                    </tbody>
-                  </table>
+                    </div>
+                    <input
+                      type="text"
+                      placeholder="Search name or ID…"
+                      className="input-field sm:w-56"
+                      value={studentSearch}
+                      onChange={(e) => setStudentSearch(e.target.value)}
+                    />
+                  </div>
+
+                  {/* Multi-select bulk booking bar */}
+                  {!isPastDate(date) && selectedToBook.size > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-brand-200 bg-brand-50 px-3 py-2">
+                      <span className="text-xs font-semibold text-brand-900">
+                        {selectedToBook.size} unbooked student(s) selected for {date}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          className="btn-secondary text-xs"
+                          disabled={bookingBusy}
+                          onClick={() => setSelectedToBook(new Set())}
+                        >
+                          Clear
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-primary text-xs"
+                          disabled={bookingBusy}
+                          onClick={() => bookStudents(Array.from(selectedToBook))}
+                        >
+                          {bookingBusy
+                            ? "Booking…"
+                            : `Book Selected (${selectedToBook.size})`}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="table-scroll">
+                    <table>
+                      <thead>
+                        <tr>
+                          {!isPastDate(date) && (
+                            <th className="w-8">
+                              <input
+                                type="checkbox"
+                                className="h-4 w-4 rounded border-stone-300 text-brand-600"
+                                aria-label="Select all visible unbooked students"
+                                checked={allVisibleUnbookedSelected}
+                                disabled={visibleUnbookedIds.length === 0}
+                                onChange={toggleSelectAllUnbooked}
+                              />
+                            </th>
+                          )}
+                          <th>Student</th>
+                          <th>Default Vehicle</th>
+                          <th>Operational Vehicle</th>
+                          <th>Booking</th>
+                          <th>Attendance</th>
+                          {!isPastDate(date) && <th>Action</th>}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredStudents.map((s) => (
+                          <tr
+                            key={s.studentId}
+                            className={selectedToBook.has(s.studentId) ? "bg-brand-50/60" : ""}
+                          >
+                            {!isPastDate(date) && (
+                              <td>
+                                {!s.booked ? (
+                                  <input
+                                    type="checkbox"
+                                    className="h-4 w-4 rounded border-stone-300 text-brand-600"
+                                    aria-label={`Select ${s.studentName}`}
+                                    checked={selectedToBook.has(s.studentId)}
+                                    onChange={() => toggleStudentToBook(s.studentId)}
+                                  />
+                                ) : null}
+                              </td>
+                            )}
+                            <td>
+                              <div className="font-medium text-slate-900">{s.studentName}</div>
+                              <div className="text-[11px] text-slate-400">{s.studentId}</div>
+                            </td>
+                            <td>{vehicleLabel(s.defaultVehicleId)}</td>
+                            <td>{vehicleLabel(s.operationalVehicleId)}</td>
+                            <td>
+                              <StatusBadge
+                                status={
+                                  s.booked
+                                    ? "Booked"
+                                    : holiday.isHoliday
+                                    ? "Holiday"
+                                    : "Not Booked"
+                                }
+                              />
+                            </td>
+                            <td>
+                              <StatusBadge status={s.attendance} />
+                            </td>
+                            {!isPastDate(date) && (
+                              <td>
+                                {!s.booked ? (
+                                  <button
+                                    type="button"
+                                    className="rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-700 disabled:opacity-50"
+                                    disabled={bookingBusy}
+                                    onClick={() => bookStudents([s.studentId])}
+                                  >
+                                    Book
+                                  </button>
+                                ) : (
+                                  <span className="text-xs text-slate-400">—</span>
+                                )}
+                              </td>
+                            )}
+                          </tr>
+                        ))}
+                        {filteredStudents.length === 0 && (
+                          <tr>
+                            <td
+                              colSpan={isPastDate(date) ? 5 : 7}
+                              className="py-6 text-center text-xs text-slate-400"
+                            >
+                              No students match the current filter.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               )}
             </div>
