@@ -265,11 +265,11 @@ export default function StudentPage() {
         </div>
 
         {/* Quick Links: Account & App Install */}
-        <div className="flex flex-wrap gap-2">
-          <Link href="/profile" className="btn-secondary flex-1 text-xs">
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <Link href="/profile" className="btn-secondary w-full text-center text-sm font-medium">
             Account & Password
           </Link>
-          <Link href="/profile" className="btn-primary flex-1 text-xs">
+          <Link href="/profile" className="btn-primary w-full text-center text-sm font-medium">
             Add App to Home Screen
           </Link>
         </div>
