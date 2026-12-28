@@ -64,10 +64,9 @@ export function deriveAttendanceStatus(params: {
 
   if (!operationalVehicleId) return "Not Booked";
   if (vehicleSent === false) return "Absent - Vehicle Not Sent";
-  if (vehicleSent === null) return "Pending"; // vehicle status not yet set for the date
   if (driverMarkedPresent === true) return "Present";
   if (driverMarkedPresent === false) return "Absent - Student";
-  return "Pending"; // vehicle sent but driver hasn't submitted attendance yet
+  return "Pending"; // vehicle not marked Not Sent, and no attendance submitted yet
 }
 
 /** Builds the vehicle-sent lookup map for a date: vehicleId -> sent boolean. */
@@ -113,8 +112,10 @@ export function buildStudentDailyViews(params: {
 
     const existingAttendance = attendanceByStudent.get(student.studentId) || null;
     const driverMarkedPresent =
-      existingAttendance && existingAttendance.status !== "Absent - Vehicle Not Sent"
-        ? existingAttendance.status === "Present"
+      existingAttendance?.status === "Present"
+        ? true
+        : existingAttendance?.status === "Absent - Student"
+        ? false
         : null;
 
     const attendanceStatus = deriveAttendanceStatus({
