@@ -23,7 +23,7 @@ export function buildWhatsAppAttendanceMessage(params: {
   notesByStudent: Map<string, AttendanceNoteRecord>;
   includeAbsentSection?: boolean;
 }): { text: string; whatsappUrl: string; totalPresent: number; hostelerCount: number } {
-  const { routeName, date, orderedViews, notesByStudent, includeAbsentSection = true } = params;
+  const { routeName, date, orderedViews, notesByStudent, includeAbsentSection = false } = params;
 
   const presentList = orderedViews.filter((s) => s.attendance === "Present");
   const absentList = orderedViews.filter(
